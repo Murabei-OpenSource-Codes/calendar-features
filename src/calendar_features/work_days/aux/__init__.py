@@ -1,1 +1,0 @@
-"""Internal helpers for ``work_days`` bridge and adjacent-day builders."""

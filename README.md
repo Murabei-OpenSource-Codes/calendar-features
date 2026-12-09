@@ -299,7 +299,7 @@ You can also call the phases directly:
 |--------|--------|---------|
 | `BuildWorkdayBridges` | `calendar_features.work_days.bridges` | Bridge detection on a holiday table. |
 | `BuildAdjacentDays` | `calendar_features.work_days.adjacent_days` | Before/after workday features. |
-| `CalendarDayGrid` | `calendar_features.work_days.aux.calendar_grid` | Daily grid and `is_workday` flags. |
+| `CalendarDayGrid` | `calendar_features.aux.calendar_grid` | Daily grid and `is_workday` flags. |
 | `OTHER_HOLIDAY_MAP` | `calendar_features.work_days.sentinels` | Sentinel for unmapped `calendar_map` keys. |
 
 Each builder exposes `run(...)`, `validate_input`, and `validate_output` for
@@ -341,14 +341,14 @@ calendar-features/
     └── calendar_features/
         ├── __init__.py
         ├── exceptions.py
+        ├── aux/
+        │   └── calendar_grid.py     # CalendarDayGrid
         └── work_days/
             ├── __init__.py          # exports WorkDaysFeatures
             ├── work_days.py         # WorkDaysFeatures
             ├── bridges.py
             ├── adjacent_days.py
             ├── sentinels.py
-            ├── aux/
-            │   └── calendar_grid.py
             └── tests/
 ```
 
