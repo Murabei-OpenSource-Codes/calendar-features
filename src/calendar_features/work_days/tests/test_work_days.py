@@ -60,6 +60,64 @@ class TestWorkDaysFeatures(unittest.TestCase):
         names = set(raw_holidays['name'])
         self.assertFalse(names & set(exclude_holidays))
 
+    def test_raw_holidays_extend_holidays(self):
+        """extend_holidays appends rows after library filter/exclude."""
+        extend_holidays = [
+            {"date": "2024-06-10", "name": "Custom company day"},
+        ]
+        features = WorkDaysFeatures(
+            start_year=2024, end_year=2024,
+            country="BR", language="pt_BR",
+            extend_holidays=extend_holidays)
+        raw_holidays = features.raw_holidays()
+        custom = raw_holidays.loc[
+            raw_holidays["name"] == "Custom company day", :]
+        self.assertEqual(len(custom), 1)
+        self.assertEqual(
+            custom.iloc[0]["date"], pd.Timestamp("2024-06-10"))
+
+    def test_extend_holidays_validated_at_init(self):
+        """Bad extend_holidays fails at construction."""
+        with self.assertRaises(CalendarFeaturesValidationError):
+            WorkDaysFeatures(
+                start_year=2024, end_year=2024, country="BR",
+                extend_holidays=[
+                    {"date": "2023-01-01", "name": "Out of range"},
+                ])
+
+    def test_extend_holidays_rejects_duplicate_keys_at_init(self):
+        """Duplicate custom (date, name) fails at construction."""
+        rows = [
+            {"date": "2024-06-10", "name": "Same"},
+            {"date": "2024-06-10", "name": "Same"},
+        ]
+        with self.assertRaises(CalendarFeaturesValidationError) as ctx:
+            WorkDaysFeatures(
+                start_year=2024, end_year=2024, country="BR",
+                extend_holidays=rows)
+        self.assertIn("duplicate_row_count", ctx.exception.payload)
+
+    def test_extend_holidays_rejects_invalid_type_at_init(self):
+        """extend_holidays must be list[dict] or DataFrame."""
+        with self.assertRaises(CalendarFeaturesValidationError):
+            WorkDaysFeatures(
+                start_year=2024, end_year=2024, country="BR",
+                extend_holidays=["only-a-name"])
+
+    def test_extend_holidays_flows_to_get_features(self):
+        """Custom holidays participate in composed features."""
+        features = WorkDaysFeatures(
+            start_year=2024, end_year=2024,
+            country="BR", language="pt_BR",
+            extend_holidays=[
+                {"date": "2024-06-10", "name": "Custom company day"},
+            ],
+            bridge_name=None,
+            adjacent_days_prefix_before=None,
+            adjacent_days_prefix_after=None)
+        names = set(features.get_features()["name"])
+        self.assertIn("Custom company day", names)
+
     def test_raw_holidays_with_filter_and_exclude(self):
         """filter and exclude apply together."""
         filter_holidays = [

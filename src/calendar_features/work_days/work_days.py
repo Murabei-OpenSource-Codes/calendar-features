@@ -32,6 +32,8 @@ class WorkDaysFeatures:
                  filter_holidays: list[str] | None = None,
                  calendar_map: dict[str, str] | None = None,
                  exclude_holidays: list[str] | None = None,
+                 extend_holidays: list[dict[str, str]] | pd.DataFrame
+                 | None = None,
                  holiday_value: float = 1.0,
                  weekday_holidays_keep_list: list[str] | None = None,
                  bridge_value: float = 1.0,
@@ -63,6 +65,10 @@ class WorkDaysFeatures:
                 If set, keep only these holiday names from the calendar.
             exclude_holidays (list[str] | None):
                 Holiday names removed after filtering.
+            extend_holidays (list[dict[str, str]] | pd.DataFrame | None):
+                Extra non-working days appended after library
+                filter/exclude. Each row needs ``date`` and ``name`` (same
+                as ``WEEKDAY_HOLIDAYS_COLUMNS``).
             weekday_holidays_keep_list (list[str] | None):
                 Weekend holiday names kept in ``weekday_holidays``.
             bridge_name (str | None):
@@ -83,11 +89,14 @@ class WorkDaysFeatures:
 
         Raises:
             CalendarFeaturesValidationError:
-                If ``start_year`` is after ``end_year`` or ``country``
-                is missing or blank.
+                If configuration is invalid or ``extend_holidays`` fails
+                validation.
         """
         self.validate_config(
             start_year=start_year, end_year=end_year, country=country)
+
+        # Holiday args
+        self.holiday_value = holiday_value
         self.start_year = start_year
         self.end_year = end_year
         self.country = country
@@ -99,14 +108,18 @@ class WorkDaysFeatures:
         self.filter_holidays = filter_holidays
         self.exclude_holidays = exclude_holidays
         self.weekday_holidays_keep_list = weekday_holidays_keep_list
-        self.holiday_value = holiday_value
-        self.bridge_value = bridge_value
-        self.adjacent_value = adjacent_value
+
+        self.extend_holidays = self.normalize_extend_holidays(
+            extend_holidays=extend_holidays,
+            start_year=start_year,
+            end_year=end_year)
 
         # Bridges args
+        self.bridge_value = bridge_value
         self.bridge_name = bridge_name
 
         # Adjacent days args
+        self.adjacent_value = adjacent_value
         self.adjacent_days_prefix_before = adjacent_days_prefix_before
         self.adjacent_days_prefix_after = adjacent_days_prefix_after
 
@@ -278,6 +291,177 @@ class WorkDaysFeatures:
                     })
         return result
 
+    @classmethod
+    def assert_unique_date_name(cls, data: pd.DataFrame, *, phase: str,
+                                boundary: str) -> None:
+        """Raise when duplicate ``(date, name)`` rows exist.
+
+        Args:
+            data (pd.DataFrame):
+                Holiday rows with ``date`` and ``name``.
+            phase (str):
+                Phase label for errors.
+            boundary (str):
+                ``input`` or ``output``.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If duplicate keys are present.
+        """
+        if len(data) == 0:
+            return
+        is_duplicate = data.duplicated(subset=["date", "name"], keep=False)
+        if not is_duplicate.any():
+            return
+        dup_keys = data.loc[is_duplicate, ["date", "name"]]\
+            .drop_duplicates()
+        sample = []
+        for _, row in dup_keys.head(10).iterrows():
+            sample.append({
+                "date": pd.Timestamp(row["date"]).isoformat(),
+                "name": row["name"],
+            })
+        dupe_count = int(is_duplicate.sum())
+        msg = (
+            "{phase} {boundary} validation failed. Duplicate "
+            "(date, name) rows: {count}.").format(
+            phase=phase, boundary=boundary, count=dupe_count)
+        raise CalendarFeaturesValidationError(
+            message=msg,
+            payload={
+                "phase": phase,
+                "boundary": boundary,
+                "duplicate_row_count": dupe_count,
+                "duplicate_keys_sample": sample,
+            })
+
+    @classmethod
+    def normalize_extend_holidays(cls,
+                                  extend_holidays: list[dict[str, str]] | pd.DataFrame | None,  # NOQA
+                                  start_year: int, end_year: int
+                                  ) -> pd.DataFrame:
+        """Build a holiday DataFrame from user-supplied extra rows.
+
+        Args:
+            extend_holidays (list[dict[str, str]] | pd.DataFrame | None):
+                Rows with ``date`` and ``name``; ``None`` is treated as
+                empty.
+            start_year (int):
+                First allowed calendar year (inclusive).
+            end_year (int):
+                Last allowed calendar year (inclusive).
+
+        Returns:
+            pd.DataFrame:
+                Columns ``date`` (datetime) and ``name``.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If type, columns, dates, names, or duplicate keys are
+                invalid.
+        """
+        phase = "WorkDaysFeatures.normalize_extend_holidays"
+        empty = pd.DataFrame(columns=cls.WEEKDAY_HOLIDAYS_COLUMNS)
+        if extend_holidays is None:
+            return empty
+        if isinstance(extend_holidays, pd.DataFrame):
+            extra = extend_holidays.copy()
+        elif isinstance(extend_holidays, list):
+            if len(extend_holidays) == 0:
+                return empty
+            if not all(isinstance(row, dict) for row in extend_holidays):
+                msg = (
+                    "{phase} failed. extend_holidays list must contain "
+                    "dict rows with date and name.").format(phase=phase)
+                raise CalendarFeaturesValidationError(
+                    message=msg,
+                    payload={"phase": phase, "expected": "list[dict]"})
+            extra = pd.DataFrame(extend_holidays)
+        else:
+            msg = (
+                "{phase} failed. extend_holidays must be a list of dicts "
+                "or a DataFrame.").format(phase=phase)
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": phase,
+                    "got_type": type(extend_holidays).__name__,
+                })
+
+        if len(extra) == 0:
+            return empty
+
+        missing = set(cls.WEEKDAY_HOLIDAYS_COLUMNS) - set(extra.columns)
+        if missing:
+            msg = (
+                "{phase} failed. Missing columns: {missing}").format(
+                phase=phase, missing=sorted(missing))
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": phase,
+                    "missing_columns": sorted(missing),
+                })
+
+        extra = extra.loc[:, cls.WEEKDAY_HOLIDAYS_COLUMNS].copy()
+        try:
+            extra["date"] = pd.to_datetime(extra["date"])
+        except (ValueError, TypeError) as err:
+            msg = (
+                "{phase} failed. Could not parse date column.").format(
+                phase=phase)
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={"phase": phase, "error": str(err)}) from err
+
+        if extra["date"].isna().any():
+            msg = ("{phase} failed. date column contains nulls.").format(
+                phase=phase)
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={"phase": phase, "column": "date"})
+
+        name_series = extra["name"]
+        if name_series.isna().any():
+            msg = ("{phase} failed. name column contains nulls.").format(
+                phase=phase)
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={"phase": phase, "column": "name"})
+        blank_name = name_series.astype(str).str.strip() == ""
+        if blank_name.any():
+            msg = (
+                "{phase} failed. name column contains blank values."
+            ).format(phase=phase)
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={"phase": phase, "column": "name"})
+
+        years = extra["date"].dt.year
+        out_of_range = (years < start_year) | (years > end_year)
+        if out_of_range.any():
+            bad_dates = extra.loc[out_of_range, "date"].dt.strftime(
+                "%Y-%m-%d").tolist()
+            msg = (
+                "{phase} failed. Dates outside "
+                "[{start_year}, {end_year}]: {dates}").format(
+                phase=phase,
+                start_year=start_year,
+                end_year=end_year,
+                dates=bad_dates[:10])
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": phase,
+                    "start_year": start_year,
+                    "end_year": end_year,
+                    "invalid_dates": bad_dates,
+                })
+
+        cls.assert_unique_date_name(
+            extra, phase=phase, boundary="input")
+        return extra
+
     def get_features(self) -> pd.DataFrame:
         """Build weekday holidays, bridges, and adjacent-day rows.
 
@@ -330,7 +514,7 @@ class WorkDaysFeatures:
         Returns:
             pd.DataFrame:
                 Columns ``date`` (datetime) and ``name`` after filter,
-                exclude, and optional ``calendar_map``.
+                exclude, ``extend_holidays``, and optional ``calendar_map``.
 
         Raises:
             CalendarFeaturesValidationError:
@@ -356,6 +540,16 @@ class WorkDaysFeatures:
         df_cal = df_cal\
             .loc[index_filter_holidays & ~index_exclude_holidays, :]
 
+        if len(self.extend_holidays) != 0:
+            df_cal = pd.concat(
+                [df_cal, self.extend_holidays], ignore_index=True)
+
+        df_cal["date"] = pd.to_datetime(df_cal["date"])
+        self.assert_unique_date_name(
+            df_cal,
+            phase="WorkDaysFeatures.raw_holidays",
+            boundary="output")
+
         # If a map dictionary is provided, group the holidays by the map key
         # if not mapped, it will be grouped as `OTHER_HOLIDAY_MAP`.
         if self.calendar_map is not None:
@@ -365,8 +559,6 @@ class WorkDaysFeatures:
             df_cal['name'] = df_cal['name']\
                 .map(self.calendar_map).fillna(sentinel_other)
 
-        # Parse dates as datetime for day-of-week and related properties.
-        df_cal['date'] = pd.to_datetime(df_cal['date'])
         return self.validate_raw_holidays_output(df_cal)
 
     def weekday_holidays(self) -> pd.DataFrame:
