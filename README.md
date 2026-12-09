@@ -1,62 +1,357 @@
 # calendar-features
 
-Calendar feature tables for time-series modeling: national holidays,
-bridge workdays, and adjacent workdays around non-working days.
+Calendar feature tables for time-series modeling: national holidays, bridge
+workdays, and adjacent workdays around non-working days.
 
-## Objective and motivation
+The package turns a country calendar from the [`holidays`](https://pypi.org/project/holidays/)
+library into deterministic `pandas` tables you can join to sales, demand,
+or planning series.
 
-Build deterministic, long-format calendar features from the `holidays`
-package for downstream joins in forecasting and planning pipelines.
+---
 
-### How it is used
+## Table of contents
 
-Import `WorkDaysFeatures`, configure country and year range, then call
-`get_features()` for a `pandas` DataFrame with `date`, `name`, and
-`value` columns.
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [How the pipeline works](#how-the-pipeline-works)
+- [Configuration reference](#configuration-reference)
+- [Discovering holiday names](#discovering-holiday-names)
+- [Custom and filtered holidays](#custom-and-filtered-holidays)
+- [Weekend holidays](#weekend-holidays)
+- [Output shapes](#output-shapes)
+- [Errors and validation](#errors-and-validation)
+- [Advanced building blocks](#advanced-building-blocks)
+- [Development and tests](#development-and-tests)
+- [Project layout](#project-layout)
 
-### Scope
+---
 
-This package currently ships the `work_days` submodule only. Holiday
-loading, bridges, and adjacent-day helpers live under
-`calendar_features.work_days`.
+## Installation
+
+Requires **Python 3.12+**, `pandas`, and `holidays` (see `pyproject.toml`).
+
+From a monorepo checkout, install the package in editable mode with your
+usual tool (for example Poetry), or add it as a path dependency.
+
+```bash
+pip install pandas holidays
+# then install this package from its directory
+```
 
 ---
 
 ## Quick start
 
+Brazilian public calendar, Portuguese labels, single year:
+
 ```python
 from calendar_features.work_days import WorkDaysFeatures
 
 features = WorkDaysFeatures(
-    start_year=2024, end_year=2024, country="BR", language="pt_BR")
-table = features.get_features()
+    start_year=2024,
+    end_year=2024,
+    country="BR",
+    language="pt_BR",
+)
+
+long_table = features.get_features()
+# columns: date, name, value
 ```
 
-## Design notes
+Wide daily matrix (one column per feature name, all days filled with 0 where
+absent):
 
-* **Holiday engine:** `holidays.country_holidays` with optional
-  `subdiv`, category filters (`PUBLIC`, `OPTIONAL`), and localized
-  labels (`language`).
-* **Language:** Python symbols and docs are English; holiday names
-  follow the calendar locale (for example `pt_BR` for Brazil).
+```python
+wide_table = features.get_matrix()
+# columns: date, <feature_name_1>, <feature_name_2>, ...
+```
 
 ---
 
-## Project structure
+## How the pipeline works
+
+`WorkDaysFeatures.get_features()` composes several phases:
+
+```text
+holidays.country_holidays  →  raw_holidays()
+       │                      (filter / exclude / extend / map)
+       ▼
+weekday_holidays()  ← optional non_workday_holidays_keep
+       │
+       ├─► BuildWorkdayBridges  (if bridge_name is not None)
+       │
+       └─► BuildAdjacentDays  (if before/after prefix is set)
+       ▼
+validate_features_output  →  long table (date, name, value)
+```
+
+- **Holidays** come from the `holidays` package for `country`, optional
+  `subdiv`, `non_working_categories`, and `language`.
+- **Weekday filter** drops rows on Saturday/Sunday unless the holiday
+  `name` is listed in `non_workday_holidays_keep`.
+- **Bridges** are workdays sandwiched between two non-workdays (for example
+  emendas). They get a separate `name` (`bridge_name`) and `bridge_value`.
+- **Adjacent days** are the nearest workdays before/after each holiday row;
+  feature names are `prefix + original_holiday_name`.
+
+Bridges and adjacent rows are included in the same long table as holidays;
+distinguish them by the `name` column.
+
+---
+
+## Configuration reference
+
+Constructor arguments on `WorkDaysFeatures`:
+
+| Parameter | Default | Role |
+|-----------|---------|------|
+| `start_year`, `end_year` | required | Inclusive year window for features and `raw_holidays`. |
+| `country` | required | ISO code passed to `holidays.country_holidays` (for example `"BR"`). |
+| `subdiv` | `None` | State/region for subdivided calendars. |
+| `non_working_categories` | `PUBLIC`, `OPTIONAL` | Categories from `holidays.constants`. |
+| `language` | `None` | Localized holiday labels (for example `"pt_BR"`). |
+| `calendar_map` | `None` | Rename library `name` values to grouped feature names. Unmapped names can map to `__other__` via sentinel `OTHER_HOLIDAY_MAP`. |
+| `filter_holidays` | `None` | If set, keep only these library names (before extend). |
+| `exclude_holidays` | `None` | Remove these names after filter. |
+| `extend_holidays` | `None` | Extra rows (`date`, `name`); see [Custom holidays](#custom-and-filtered-holidays). |
+| `holiday_value` | `1.0` | `value` for holiday rows in `get_features`. |
+| `non_workday_holidays_keep` | `None` | Keep these names even when the date is on a weekend. |
+| `bridge_name` | `"non_workday_bridge"` | Bridge feature name; `None` disables bridges. |
+| `bridge_value` | `1.0` | `value` for bridge rows. |
+| `adjacent_days_prefix_before` | `"day_before__"` | Prefix for day-before features; `None` skips. |
+| `adjacent_days_prefix_after` | `"day_after__"` | Prefix for day-after features; `None` skips. |
+| `adjacent_value` | `1.0` | `value` for adjacent rows. |
+| `adjacent_skip_before` | `[bridge_name]` | Holiday names ignored when finding “before” anchors. |
+| `adjacent_skip_after` | `[bridge_name]` | Same for “after”. |
+
+### Example: filter, group, and custom day
+
+```python
+from calendar_features.work_days.sentinels import OTHER_HOLIDAY_MAP
+
+features = WorkDaysFeatures(
+    start_year=2024,
+    end_year=2024,
+    country="BR",
+    language="pt_BR",
+    filter_holidays=["Natal", "Confraternização Universal"],
+    calendar_map={
+        "Natal": "Christmas",
+        "Confraternização Universal": "NewYear",
+        OTHER_HOLIDAY_MAP: "Other",
+    },
+    extend_holidays=[
+        {"date": "2024-12-24", "name": "Company shutdown"},
+    ],
+    bridge_name=None,
+    adjacent_days_prefix_before=None,
+    adjacent_days_prefix_after=None,
+)
+```
+
+---
+
+## Discovering holiday names
+
+Use `list_holiday_names()` to inspect labels before configuring
+`filter_holidays`, `exclude_holidays`, or `calendar_map`.
+
+- Scans the **full year span** supported by the `holidays` entity for your
+  `country` / `subdiv` / categories / `language` (not limited to
+  `start_year` / `end_year`).
+- Does **not** apply `filter_holidays`, `exclude_holidays`, or
+  `calendar_map`.
+- Includes **all** `name` values from validated `extend_holidays` input,
+  even rows dropped because their year is outside `[start_year, end_year]`.
+
+```python
+names = features.list_holiday_names()
+# sorted list of str
+```
+
+For names that actually appear in your feature window (after filter,
+exclude, extend, and map), use:
+
+```python
+features.raw_holidays()["name"].unique()
+```
+
+---
+
+## Custom and filtered holidays
+
+### `extend_holidays`
+
+Accepted shapes:
+
+- `list[dict]` with keys `date` and `name`
+- `pandas.DataFrame` with columns `date` and `name`
+
+Validated at **construction** (type, columns, parseable dates, non-blank
+names, unique `(date, name)` among in-range rows). Rows whose calendar year
+is **outside** `[start_year, end_year]` are **dropped** silently; their
+names still appear in `list_holiday_names()` via `extend_holiday_names`.
+
+In-range custom rows are appended in `raw_holidays()` after library filter
+and exclude. Duplicate `(date, name)` between library and custom data raises
+`CalendarFeaturesValidationError`.
+
+### `filter_holidays` / `exclude_holidays`
+
+Apply only to library rows. Custom `extend_holidays` are always appended
+when in range.
+
+---
+
+## Weekend holidays
+
+By default, `weekday_holidays()` **removes** holiday rows that fall on
+Saturday or Sunday before bridges and adjacent features are built.
+
+Keep specific labels on weekends (for example fixed-date holidays that
+matter for retail):
+
+```python
+features = WorkDaysFeatures(
+    start_year=2024,
+    end_year=2024,
+    country="BR",
+    language="pt_BR",
+    non_workday_holidays_keep=[
+        "Natal",
+        "Véspera de Ano-Novo",
+        "Véspera de Natal",
+        "Confraternização Universal",
+    ],
+)
+```
+
+Names must match the localized strings from `holidays` (use
+`list_holiday_names()` to confirm spelling).
+
+---
+
+## Output shapes
+
+### Long features (`get_features`)
+
+| Column | Description |
+|--------|-------------|
+| `date` | `datetime64`; calendar day of the feature. |
+| `name` | Holiday label, bridge name, or prefixed adjacent name. |
+| `value` | Numeric indicator (`holiday_value`, `bridge_value`, or `adjacent_value`). |
+
+Duplicate `(date, name)` pairs are rejected at validation.
+
+Constants: `WorkDaysFeatures.FEATURE_COLUMNS`.
+
+### Wide matrix (`get_matrix`)
+
+Pivots long features, merges every day in `[start_year, end_year]`, fills
+missing cells with `0`. Suitable for direct use as model columns indexed by
+`date`.
+
+### Intermediate tables
+
+| Method | Columns | Notes |
+|--------|---------|--------|
+| `raw_holidays()` | `date`, `name` | Library + extend; filter/exclude/map applied. |
+| `weekday_holidays()` | `date`, `name` | Weekend filter + `non_workday_holidays_keep`. |
+
+---
+
+## Errors and validation
+
+```python
+from calendar_features.exceptions import (
+    CalendarFeaturesError,
+    CalendarFeaturesValidationError,
+)
+```
+
+- **`CalendarFeaturesValidationError`**: invalid constructor config,
+  `extend_holidays` input, or DataFrame schema / duplicate keys at phase
+  boundaries.
+- **`CalendarFeaturesError`**: base class with `message`, `payload`, and
+  `to_dict()` for logging or APIs.
+
+Example handling:
+
+```python
+try:
+    table = features.get_features()
+except CalendarFeaturesValidationError as err:
+    print(err.message)
+    print(err.payload)  # phase, boundary, duplicate keys sample, etc.
+```
+
+Lower-level builders (`BuildWorkdayBridges`, `BuildAdjacentDays`) raise the
+same validation error type on missing columns or bad dtypes.
+
+---
+
+## Advanced building blocks
+
+The main export is `WorkDaysFeatures` from `calendar_features.work_days`.
+You can also call the phases directly:
+
+| Symbol | Module | Purpose |
+|--------|--------|---------|
+| `BuildWorkdayBridges` | `calendar_features.work_days.bridges` | Bridge detection on a holiday table. |
+| `BuildAdjacentDays` | `calendar_features.work_days.adjacent_days` | Before/after workday features. |
+| `CalendarDayGrid` | `calendar_features.work_days.aux.calendar_grid` | Daily grid and `is_workday` flags. |
+| `OTHER_HOLIDAY_MAP` | `calendar_features.work_days.sentinels` | Sentinel for unmapped `calendar_map` keys. |
+
+Each builder exposes `run(...)`, `validate_input`, and `validate_output` for
+custom pipelines that do not use `WorkDaysFeatures`.
+
+---
+
+## Development and tests
+
+Install dev dependencies:
+
+```bash
+pip install -r dev_requirements.txt
+```
+
+Run tests (pytest, from package root):
+
+```bash
+./run_tests.bash
+```
+
+Or unittest discover:
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/work_days/tests -v
+```
+
+---
+
+## Project layout
 
 ```text
 calendar-features/
 ├── pyproject.toml
 ├── README.md
-├── src/
-│   └── calendar_features/
-│       ├── __init__.py
-│       └── work_days/
-│           ├── work_days.py
-│           ├── bridges.py
-│           ├── adjacent_days.py
-│           ├── aux/
-│           │   └── calendar_grid.py
-│           └── tests/
-└── tests/
+├── dev_requirements.txt
+├── run_tests.bash
+└── src/
+    └── calendar_features/
+        ├── __init__.py
+        ├── exceptions.py
+        └── work_days/
+            ├── __init__.py          # exports WorkDaysFeatures
+            ├── work_days.py         # WorkDaysFeatures
+            ├── bridges.py
+            ├── adjacent_days.py
+            ├── sentinels.py
+            ├── aux/
+            │   └── calendar_grid.py
+            └── tests/
 ```
+
+**Language note:** Python symbols and this README are in English. Holiday
+`name` values follow the calendar locale (for example Brazilian Portuguese
+when `language="pt_BR"`).
