@@ -5,7 +5,7 @@ import pandas as pd
 # Local imports
 from calendar_features.exceptions import CalendarFeaturesValidationError
 from calendar_features.work_days.adjacent_days import BuildAdjacentDays
-from calendar_features.work_days.aux.calendar_grid import CalendarDayGrid
+from calendar_features.aux.calendar_grid import CalendarDayGrid
 from calendar_features.work_days.bridges import BuildWorkdayBridges
 from calendar_features.work_days.work_days import WorkDaysFeatures
 

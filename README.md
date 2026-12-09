@@ -1,11 +1,14 @@
 # calendar-features
 
 Calendar feature tables for time-series modeling: national holidays, bridge
-workdays, and adjacent workdays around non-working days.
+workdays, and adjacent workdays (`calendar_features.work_days`), plus cyclical
+sazonality dummies and Fourier terms (`calendar_features.sazonality`).
 
-The package turns a country calendar from the [`holidays`](https://pypi.org/project/holidays/)
-library into deterministic `pandas` tables you can join to sales, demand,
-or planning series.
+For work-day features, the package turns a country calendar from the
+[`holidays`](https://pypi.org/project/holidays/) library into deterministic
+`pandas` tables you can join to sales, demand, or planning series. Sazonality
+builders emit the same long/wide shapes over a daily grid without holiday
+logic.
 
 ---
 
@@ -21,6 +24,7 @@ or planning series.
 - [Output shapes](#output-shapes)
 - [Errors and validation](#errors-and-validation)
 - [Advanced building blocks](#advanced-building-blocks)
+- [Sazonality features](#sazonality-features)
 - [Development and tests](#development-and-tests)
 - [Project layout](#project-layout)
 
@@ -299,11 +303,42 @@ You can also call the phases directly:
 |--------|--------|---------|
 | `BuildWorkdayBridges` | `calendar_features.work_days.bridges` | Bridge detection on a holiday table. |
 | `BuildAdjacentDays` | `calendar_features.work_days.adjacent_days` | Before/after workday features. |
-| `CalendarDayGrid` | `calendar_features.work_days.aux.calendar_grid` | Daily grid and `is_workday` flags. |
+| `CalendarDayGrid` | `calendar_features.aux.calendar_grid` | Daily grid and `is_workday` flags. |
 | `OTHER_HOLIDAY_MAP` | `calendar_features.work_days.sentinels` | Sentinel for unmapped `calendar_map` keys. |
 
 Each builder exposes `run(...)`, `validate_input`, and `validate_output` for
 custom pipelines that do not use `WorkDaysFeatures`.
+
+---
+
+## Sazonality features
+
+Import from `calendar_features.sazonality`. All builders use
+`get_features()` (long) and `get_matrix()` (wide, full daily grid).
+
+| Class | Cycle | Long `name` pattern |
+|--------|--------|---------------------|
+| `SazonalityYearlyDummyFeatures` | month-of-year | `month_dummy__MM` |
+| `SazonalityMonthlyDummyFeatures` | week-of-month (4 capped) | `week_dummy__WW` |
+| `SazonalityWeeklyDummyFeatures` | day-of-week | `weekday_dummy__D` |
+| `SazonalityYearlyFourrierFeatures` | day-of-year (365) | `year_fourier__{fun}_{harmonic}` |
+| `SazonalityMonthlyFourrierFeatures` | day-of-month (30) | `month_fourier__{fun}_{harmonic}` |
+
+Dummy classes support `drop_value` (reference level omitted in long format).
+Fourier classes use `n_harmonics`, `functions` (`sin`/`cos`), and
+`variable_template` with `{fun}` and `{harmonic}`.
+
+```python
+from calendar_features.sazonality import (
+    SazonalityYearlyFourrierFeatures,
+    SazonalityMonthlyDummyFeatures,
+)
+
+long_rows = SazonalityMonthlyDummyFeatures(
+    start_year=2024, end_year=2024).get_features()
+wide = SazonalityYearlyFourrierFeatures(
+    start_year=2024, end_year=2024, n_harmonics=3).get_matrix()
+```
 
 ---
 
@@ -325,6 +360,7 @@ Or unittest discover:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/work_days/tests -v
+PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/sazonality/tests -v
 ```
 
 ---
@@ -341,14 +377,18 @@ calendar-features/
     └── calendar_features/
         ├── __init__.py
         ├── exceptions.py
+        ├── aux/
+        │   └── calendar_grid.py     # CalendarDayGrid
+        ├── sazonality/
+        │   ├── dummy.py
+        │   ├── fourrier.py
+        │   └── tests/
         └── work_days/
             ├── __init__.py          # exports WorkDaysFeatures
             ├── work_days.py         # WorkDaysFeatures
             ├── bridges.py
             ├── adjacent_days.py
             ├── sentinels.py
-            ├── aux/
-            │   └── calendar_grid.py
             └── tests/
 ```
 

@@ -7,24 +7,36 @@ this project follows [Semantic Versioning](https://semver.org/).
 
 Earlier entries described another package and were removed.
 
-## [Unreleased] - 2026-12-09
+## [Unreleased]
+
+## [0.0.3] - 2026-12-09
 
 ### Added
 
-- `calendar_features.work_days` — `WorkDaysFeatures`,
-  `BuildWorkdayBridges`, `BuildAdjacentDays`, and
-  `aux.calendar_grid.CalendarDayGrid`
+- `calendar_features.work_days` — `WorkDaysFeatures`, `BuildWorkdayBridges`,
+  and `BuildAdjacentDays`
+- `calendar_features.aux.calendar_grid` — `CalendarDayGrid` (shared daily
+  grid and `is_workday` flags)
+- `WorkDaysFeatures.list_holiday_names()`, `get_matrix()`, custom
+  `extend_holidays` (out-of-range years dropped at init), and
+  `non_workday_holidays_keep` for weekend holiday rows
+- `calendar_features.sazonality` — yearly/monthly/weekly dummy builders and
+  yearly/monthly Fourier builders (`calculate_fourrier_series`,
+  `validate_functions`, `validate_variable_template`)
 - `calendar_features.exceptions` — `CalendarFeaturesError` and
   `CalendarFeaturesValidationError` with config and DataFrame boundary
   checks
 
 ### Changed
 
-- README documents the `WorkDaysFeatures` API and `src/` layout
+- README documents `WorkDaysFeatures`, sazonality APIs, `src/` layout, and
+  test entry points
 - Runtime dependencies are `pandas` and `holidays` only
+- CI publish job no longer runs `pip install -r requirements.txt` (file not
+  present; Poetry build only)
 
 ### Removed
 
 - Unused `loguru` dependency
-- `tests/test_calendar.py` and sklearn `calendar.py` documentation
-  that were not implemented in this package
+- `tests/test_calendar.py` and sklearn `calendar.py` documentation that were
+  not implemented in this package
