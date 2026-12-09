@@ -1,11 +1,14 @@
 # calendar-features
 
 Calendar feature tables for time-series modeling: national holidays, bridge
-workdays, and adjacent workdays around non-working days.
+workdays, and adjacent workdays (`calendar_features.work_days`), plus cyclical
+sazonality dummies and Fourier terms (`calendar_features.sazonality`).
 
-The package turns a country calendar from the [`holidays`](https://pypi.org/project/holidays/)
-library into deterministic `pandas` tables you can join to sales, demand,
-or planning series.
+For work-day features, the package turns a country calendar from the
+[`holidays`](https://pypi.org/project/holidays/) library into deterministic
+`pandas` tables you can join to sales, demand, or planning series. Sazonality
+builders emit the same long/wide shapes over a daily grid without holiday
+logic.
 
 ---
 
