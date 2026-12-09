@@ -25,6 +25,7 @@ logic.
 - [Errors and validation](#errors-and-validation)
 - [Advanced building blocks](#advanced-building-blocks)
 - [Sazonality features](#sazonality-features)
+- [Combining feature tables](#combining-feature-tables)
 - [Development and tests](#development-and-tests)
 - [Project layout](#project-layout)
 
@@ -303,8 +304,9 @@ same validation error type on missing columns or bad dtypes.
 
 ## Advanced building blocks
 
-The main export is `WorkDaysFeatures` from `calendar_features.work_days`.
-You can also call the phases directly:
+The main export is `WorkDaysFeatures` from `calendar_features.work_days`
+(also `MonthBusinessDay` on that package). You can also call the phases
+directly:
 
 | Symbol | Module | Purpose |
 |--------|--------|---------|
@@ -313,8 +315,9 @@ You can also call the phases directly:
 | `BuildAdjacentDays` | `calendar_features.work_days.adjacent_days` | Before/after workday features. |
 | `CalendarDayGrid` | `calendar_features.aux.calendar_grid` | Daily grid and `is_workday` flags. |
 | `OTHER_HOLIDAY_MAP` | `calendar_features.work_days.sentinels` | Sentinel for unmapped `calendar_map` keys. |
+| `MergeData` | `calendar_features.transform` | Merge wide or long feature tables on `date`. |
 
-Each builder exposes `run(...)`, `validate_input`, and `validate_output` for
+Phase builders expose `run(...)`, `validate_input`, and `validate_output` for
 custom pipelines that do not use `WorkDaysFeatures`.
 
 ---
@@ -350,6 +353,47 @@ wide = SazonalityYearlyFourrierFeatures(
 
 ---
 
+## Combining feature tables
+
+Use `MergeData` from `calendar_features.transform` to join **work_days** and
+**sazonality** outputs (or any builders that share a `date` column). Call
+methods on the class; do not instantiate it.
+
+**Wide matrices** (for example each builder’s `get_matrix()`):
+
+```python
+from calendar_features.transform import MergeData
+from calendar_features.work_days import WorkDaysFeatures
+from calendar_features.sazonality import SazonalityYearlyDummyFeatures
+
+work_wide = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR",
+).get_matrix()
+saz_wide = SazonalityYearlyDummyFeatures(
+    start_year=2024, end_year=2024).get_matrix()
+
+combined = MergeData.merge_matrixes([work_wide, saz_wide])
+```
+
+**Long tables** (`date`, `name`, `value`) pivot and merge in one step:
+
+```python
+long_parts = [
+    WorkDaysFeatures(
+        start_year=2024, end_year=2024, country="BR", language="pt_BR",
+    ).get_features(),
+    SazonalityYearlyDummyFeatures(
+        start_year=2024, end_year=2024).get_features(),
+]
+combined = MergeData.merge_and_build_matrix(long_parts)
+```
+
+Validation rejects duplicate `(date, name)` in long input, duplicate `date`
+rows per wide table, overlapping feature column names across wide tables, and
+missing or non-datetime `date` columns. Results are sorted by `date`.
+
+---
+
 ## Development and tests
 
 Install dev dependencies:
@@ -369,6 +413,7 @@ Or unittest discover:
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/work_days/tests -v
 PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/sazonality/tests -v
+PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/transform/tests -v
 ```
 
 ---
@@ -387,12 +432,15 @@ calendar-features/
         ├── exceptions.py
         ├── aux/
         │   └── calendar_grid.py     # CalendarDayGrid
+        ├── transform/
+        │   ├── merge_data.py        # MergeData
+        │   └── tests/
         ├── sazonality/
         │   ├── dummy.py
         │   ├── fourrier.py
         │   └── tests/
         └── work_days/
-            ├── __init__.py          # exports WorkDaysFeatures
+            ├── __init__.py          # WorkDaysFeatures, MonthBusinessDay
             ├── work_days.py         # WorkDaysFeatures
             ├── bridges.py
             ├── month_business_day.py

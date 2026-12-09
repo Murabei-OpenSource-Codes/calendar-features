@@ -14,6 +14,14 @@ Earlier entries described another package and were removed.
 - `MonthBusinessDay` and `WorkDaysFeatures` options `business_days`,
   `business_days_prefix`, and `business_days_value` (month workday ordinals
   from start or last workday of month)
+- `calendar_features.transform.MergeData` — `merge_matrixes` and
+  `merge_and_build_matrix` to combine wide or long feature tables on
+  `date` (validation, sorted rows, full calendar fill on the long path)
+
+### Changed
+
+- `CalendarFeaturesValidationError` formats `message` from `payload` when
+  placeholders match
 
 ## [0.0.3] - 2026-12-09
 
