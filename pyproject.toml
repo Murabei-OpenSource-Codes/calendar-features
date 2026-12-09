@@ -1,6 +1,6 @@
 [project]
 name = "calendar-features"
-version = "0.0.2-b.0"
+version = "0.0.3-b.0"
 description = "Calendar feature engineering for time-series (BR holidays)."
 readme = "README.md"
 requires-python = ">=3.12"

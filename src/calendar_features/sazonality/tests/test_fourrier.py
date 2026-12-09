@@ -1,16 +1,13 @@
 """Tests for sazonality Fourier feature builders."""
 import unittest
-
 import numpy as np
 import pandas as pd
 
+# Local imports
 from calendar_features.sazonality.fourrier import (
-    SazonalityMonthlyFourrierFeatures,
-    SazonalityYearlyFourrierFeatures,
-    calculate_fourrier_series,
-    validate_functions,
-    validate_variable_template,
-)
+    SazonalityMonthlyFourrierFeatures, SazonalityYearlyFourrierFeatures,
+    calculate_fourrier_series, validate_functions,
+    validate_variable_template,)
 
 
 class TestCalculateFourrierSeries(unittest.TestCase):

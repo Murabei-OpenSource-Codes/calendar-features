@@ -26,6 +26,11 @@ def calculate_fourrier_series(time_index: pd.Series, harmonic: int, fun: str,
     Returns:
         pd.Series:
             Fourier term aligned with ``time_index.index``.
+
+    Raises:
+        ValueError:
+            If ``period`` or ``harmonic`` is invalid or ``fun`` is not
+            ``sin``/``cos``.
     """
     if period <= 0:
         raise ValueError("period must be a positive integer")
@@ -115,7 +120,26 @@ class SazonalityYearlyFourrierFeatures:
                  n_harmonics: int = 6,
                  functions: list[str] | None = None,
                  variable_template: str = "year_fourier__{fun}_{harmonic}"):
-        """Store year span and Fourier harmonic configuration."""
+        """Store year span and Fourier harmonic configuration.
+
+        Args:
+            start_year (int):
+                First calendar year (inclusive).
+            end_year (int):
+                Last calendar year (inclusive).
+            n_harmonics (int):
+                Number of harmonic orders ``1 .. n_harmonics`` to emit.
+            functions (list[str] | None):
+                Trig names (``sin``, ``cos``); default both.
+            variable_template (str):
+                Feature ``name`` format; must include ``{fun}`` and
+                ``{harmonic}``.
+
+        Raises:
+            ValueError:
+                If ``n_harmonics < 1``, ``functions``, or
+                ``variable_template`` is invalid.
+        """
         if n_harmonics < 1:
             raise ValueError("n_harmonics must be >= 1")
         self.start_year = start_year
@@ -130,6 +154,11 @@ class SazonalityYearlyFourrierFeatures:
         """Build long-format rows (``date``, ``name``, ``value``).
 
         Day-of-year is capped to ``CYCLE_LENGTH`` (leap-day fill).
+
+        Returns:
+            pd.DataFrame:
+                ``FEATURE_COLUMNS``; one row per day per harmonic and
+                function.
         """
         all_dates = CalendarDayGrid.create_all_dates(
             start_year=self.start_year, end_year=self.end_year)
@@ -155,7 +184,13 @@ class SazonalityYearlyFourrierFeatures:
             .loc[:, self.FEATURE_COLUMNS]
 
     def get_matrix(self) -> pd.DataFrame:
-        """Wide matrix with ``date`` and one column per Fourier term."""
+        """Build wide matrix from ``get_features``.
+
+        Returns:
+            pd.DataFrame:
+                ``date`` plus one column per Fourier term; full daily
+                grid with ``0`` fill.
+        """
         feature_data = self.get_features()
         if len(feature_data) == 0:
             all_dates = CalendarDayGrid.create_all_dates(
@@ -185,7 +220,26 @@ class SazonalityMonthlyFourrierFeatures:
                  n_harmonics: int = 4,
                  functions: list[str] | None = None,
                  variable_template: str = "month_fourier__{fun}_{harmonic}"):
-        """Store year span and Fourier harmonic configuration."""
+        """Store year span and Fourier harmonic configuration.
+
+        Args:
+            start_year (int):
+                First calendar year (inclusive).
+            end_year (int):
+                Last calendar year (inclusive).
+            n_harmonics (int):
+                Number of harmonic orders ``1 .. n_harmonics`` to emit.
+            functions (list[str] | None):
+                Trig names (``sin``, ``cos``); default both.
+            variable_template (str):
+                Feature ``name`` format; must include ``{fun}`` and
+                ``{harmonic}``.
+
+        Raises:
+            ValueError:
+                If ``n_harmonics < 1``, ``functions``, or
+                ``variable_template`` is invalid.
+        """
         if n_harmonics < 1:
             raise ValueError("n_harmonics must be >= 1")
 
@@ -201,6 +255,11 @@ class SazonalityMonthlyFourrierFeatures:
         """Build long-format rows (``date``, ``name``, ``value``).
 
         Day-of-month is capped to ``CYCLE_LENGTH`` (month-end fill).
+
+        Returns:
+            pd.DataFrame:
+                ``FEATURE_COLUMNS``; one row per day per harmonic and
+                function.
         """
         all_dates = CalendarDayGrid.create_all_dates(
             start_year=self.start_year, end_year=self.end_year)
@@ -226,7 +285,13 @@ class SazonalityMonthlyFourrierFeatures:
             .loc[:, self.FEATURE_COLUMNS]
 
     def get_matrix(self) -> pd.DataFrame:
-        """Wide matrix with ``date`` and one column per Fourier term."""
+        """Build wide matrix from ``get_features``.
+
+        Returns:
+            pd.DataFrame:
+                ``date`` plus one column per Fourier term; full daily
+                grid with ``0`` fill.
+        """
         feature_data = self.get_features()
         if len(feature_data) == 0:
             all_dates = CalendarDayGrid.create_all_dates(
