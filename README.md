@@ -16,6 +16,7 @@ logic.
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Usage examples](#usage-examples)
 - [How the pipeline works](#how-the-pipeline-works)
 - [Configuration reference](#configuration-reference)
 - [Discovering holiday names](#discovering-holiday-names)
@@ -25,6 +26,7 @@ logic.
 - [Errors and validation](#errors-and-validation)
 - [Advanced building blocks](#advanced-building-blocks)
 - [Sazonality features](#sazonality-features)
+- [Combining feature tables](#combining-feature-tables)
 - [Development and tests](#development-and-tests)
 - [Project layout](#project-layout)
 
@@ -72,6 +74,89 @@ wide_table = features.get_matrix()
 
 ---
 
+## Usage examples
+
+### Holidays, bridges, adjacent days, and month workdays
+
+```python
+from calendar_features.work_days import WorkDaysFeatures
+
+features = WorkDaysFeatures(
+    start_year=2024,
+    end_year=2024,
+    country="BR",
+    language="pt_BR",
+    business_days=[1, -1],           # 1st and last workday of month
+    business_days_prefix="bd__",
+    bridge_name="non_workday_bridge",
+    adjacent_days_prefix_before="day_before__",
+    adjacent_days_prefix_after="day_after__",
+)
+
+long_table = features.get_features()
+# e.g. name "bd__01", "bd__m01", holiday labels, bridge, day_before__*
+```
+
+### Join feature matrix to a daily sales series
+
+```python
+import pandas as pd
+
+sales = pd.read_csv("daily_sales.csv", parse_dates=["date"])
+# must have a datetime column "date"
+
+calendar_wide = features.get_matrix()
+model_df = sales.merge(calendar_wide, on="date", how="left").fillna(0)
+```
+
+### Month workdays only (`MonthBusinessDay`)
+
+```python
+from calendar_features.work_days import MonthBusinessDay, WorkDaysFeatures
+
+holidays = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR",
+).weekday_holidays()
+
+rows = MonthBusinessDay.run(
+    start_year=2024,
+    end_year=2024,
+    holiday_dates=holidays,
+    business_days=[1, 5, -5, -1],
+    prefix="business_day__",
+)
+# names: business_day__01, business_day__05, business_day__m05, business_day__m01
+```
+
+### End-to-end calendar + seasonality for modeling
+
+```python
+from calendar_features.transform import MergeData
+from calendar_features.work_days import WorkDaysFeatures
+from calendar_features.sazonality import (
+    SazonalityYearlyDummyFeatures,
+    SazonalityYearlyFourrierFeatures,
+)
+
+work = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR",
+    business_days=[1, -1],
+)
+saz_dummy = SazonalityYearlyDummyFeatures(
+    start_year=2024, end_year=2024, drop_value=1)
+saz_fourier = SazonalityYearlyFourrierFeatures(
+    start_year=2024, end_year=2024, n_harmonics=2)
+
+X_calendar = MergeData.merge_matrixes([
+    work.get_matrix(),
+    saz_dummy.get_matrix(),
+    saz_fourier.get_matrix(),
+])
+# one row per day, sorted by date; join X_calendar to your target on "date"
+```
+
+---
+
 ## How the pipeline works
 
 `WorkDaysFeatures.get_features()` composes several phases:
@@ -83,7 +168,7 @@ holidays.country_holidays  →  raw_holidays()
 weekday_holidays()  ← optional non_workday_holidays_keep
        │
        ├─► BuildWorkdayBridges  (if bridge_name is not None)
-       │
+       ├─► MonthBusinessDay  (if business_days is not None)
        └─► BuildAdjacentDays  (if before/after prefix is set)
        ▼
 validate_features_output  →  long table (date, name, value)
@@ -95,6 +180,10 @@ validate_features_output  →  long table (date, name, value)
   `name` is listed in `non_workday_holidays_keep`.
 - **Bridges** are workdays sandwiched between two non-workdays (for example
   emendas). They get a separate `name` (`bridge_name`) and `bridge_value`.
+- **Month business days** mark the Nth workday of each month from the start
+  (`1`, `2`, …) or from the last workday (`-1` → feature suffix `m01`, `-5`
+  → `m05`). Controlled by `business_days`, `business_days_prefix`, and
+  `business_days_value`.
 - **Adjacent days** are the nearest workdays before/after each holiday row;
   feature names are `prefix + original_holiday_name`.
 
@@ -120,6 +209,9 @@ Constructor arguments on `WorkDaysFeatures`:
 | `extend_holidays` | `None` | Extra rows (`date`, `name`); see [Custom holidays](#custom-and-filtered-holidays). |
 | `holiday_value` | `1.0` | `value` for holiday rows in `get_features`. |
 | `non_workday_holidays_keep` | `None` | Keep these names even when the date is on a weekend. |
+| `business_days` | `None` | Month workday ordinals (for example `[1, -1]`); `None` skips. |
+| `business_days_prefix` | `"business_day__"` | Prefix for month workday feature names. |
+| `business_days_value` | `1.0` | `value` for month workday rows. |
 | `bridge_name` | `"non_workday_bridge"` | Bridge feature name; `None` disables bridges. |
 | `bridge_value` | `1.0` | `value` for bridge rows. |
 | `adjacent_days_prefix_before` | `"day_before__"` | Prefix for day-before features; `None` skips. |
@@ -296,17 +388,20 @@ same validation error type on missing columns or bad dtypes.
 
 ## Advanced building blocks
 
-The main export is `WorkDaysFeatures` from `calendar_features.work_days`.
-You can also call the phases directly:
+The main export is `WorkDaysFeatures` from `calendar_features.work_days`
+(also `MonthBusinessDay` on that package). You can also call the phases
+directly:
 
 | Symbol | Module | Purpose |
 |--------|--------|---------|
 | `BuildWorkdayBridges` | `calendar_features.work_days.bridges` | Bridge detection on a holiday table. |
+| `MonthBusinessDay` | `calendar_features.work_days.month_business_day` | Nth workday of month (from start or end). |
 | `BuildAdjacentDays` | `calendar_features.work_days.adjacent_days` | Before/after workday features. |
 | `CalendarDayGrid` | `calendar_features.aux.calendar_grid` | Daily grid and `is_workday` flags. |
 | `OTHER_HOLIDAY_MAP` | `calendar_features.work_days.sentinels` | Sentinel for unmapped `calendar_map` keys. |
+| `MergeData` | `calendar_features.transform` | Merge wide or long feature tables on `date`. |
 
-Each builder exposes `run(...)`, `validate_input`, and `validate_output` for
+Phase builders expose `run(...)`, `validate_input`, and `validate_output` for
 custom pipelines that do not use `WorkDaysFeatures`.
 
 ---
@@ -342,6 +437,47 @@ wide = SazonalityYearlyFourrierFeatures(
 
 ---
 
+## Combining feature tables
+
+Use `MergeData` from `calendar_features.transform` to join **work_days** and
+**sazonality** outputs (or any builders that share a `date` column). Call
+methods on the class; do not instantiate it.
+
+**Wide matrices** (for example each builder’s `get_matrix()`):
+
+```python
+from calendar_features.transform import MergeData
+from calendar_features.work_days import WorkDaysFeatures
+from calendar_features.sazonality import SazonalityYearlyDummyFeatures
+
+work_wide = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR",
+).get_matrix()
+saz_wide = SazonalityYearlyDummyFeatures(
+    start_year=2024, end_year=2024).get_matrix()
+
+combined = MergeData.merge_matrixes([work_wide, saz_wide])
+```
+
+**Long tables** (`date`, `name`, `value`) pivot and merge in one step:
+
+```python
+long_parts = [
+    WorkDaysFeatures(
+        start_year=2024, end_year=2024, country="BR", language="pt_BR",
+    ).get_features(),
+    SazonalityYearlyDummyFeatures(
+        start_year=2024, end_year=2024).get_features(),
+]
+combined = MergeData.merge_and_build_matrix(long_parts)
+```
+
+Validation rejects duplicate `(date, name)` in long input, duplicate `date`
+rows per wide table, overlapping feature column names across wide tables, and
+missing or non-datetime `date` columns. Results are sorted by `date`.
+
+---
+
 ## Development and tests
 
 Install dev dependencies:
@@ -361,6 +497,7 @@ Or unittest discover:
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/work_days/tests -v
 PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/sazonality/tests -v
+PYTHONPATH=src python3 -m unittest discover -s src/calendar_features/transform/tests -v
 ```
 
 ---
@@ -379,14 +516,18 @@ calendar-features/
         ├── exceptions.py
         ├── aux/
         │   └── calendar_grid.py     # CalendarDayGrid
+        ├── transform/
+        │   ├── merge_data.py        # MergeData
+        │   └── tests/
         ├── sazonality/
         │   ├── dummy.py
         │   ├── fourrier.py
         │   └── tests/
         └── work_days/
-            ├── __init__.py          # exports WorkDaysFeatures
+            ├── __init__.py          # WorkDaysFeatures, MonthBusinessDay
             ├── work_days.py         # WorkDaysFeatures
             ├── bridges.py
+            ├── month_business_day.py
             ├── adjacent_days.py
             ├── sentinels.py
             └── tests/

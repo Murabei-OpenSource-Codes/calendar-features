@@ -61,4 +61,21 @@ class CalendarFeaturesError(Exception):
 
 class CalendarFeaturesValidationError(CalendarFeaturesError):
     """Invalid configuration or DataFrame boundary checks."""
-    pass
+
+    def __init__(self, message: str, payload: dict | None = None):
+        """Attach a message and optional structured context.
+
+        Args:
+            message (str):
+                Template or final text; ``{placeholder}`` segments are
+                filled from matching ``payload`` keys when possible.
+            payload (dict | None):
+                Structured context stored on ``self.payload``; also used
+                to format ``message``.
+        """
+        context = {} if payload is None else dict(payload)
+        try:
+            message = message.format(**context)
+        except (KeyError, ValueError, IndexError):
+            pass
+        super().__init__(message, context)
