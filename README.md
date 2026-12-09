@@ -83,7 +83,7 @@ holidays.country_holidays  →  raw_holidays()
 weekday_holidays()  ← optional non_workday_holidays_keep
        │
        ├─► BuildWorkdayBridges  (if bridge_name is not None)
-       │
+       ├─► MonthBusinessDay  (if business_days is not None)
        └─► BuildAdjacentDays  (if before/after prefix is set)
        ▼
 validate_features_output  →  long table (date, name, value)
@@ -95,6 +95,10 @@ validate_features_output  →  long table (date, name, value)
   `name` is listed in `non_workday_holidays_keep`.
 - **Bridges** are workdays sandwiched between two non-workdays (for example
   emendas). They get a separate `name` (`bridge_name`) and `bridge_value`.
+- **Month business days** mark the Nth workday of each month from the start
+  (`1`, `2`, …) or from the last workday (`-1` → feature suffix `m01`, `-5`
+  → `m05`). Controlled by `business_days`, `business_days_prefix`, and
+  `business_days_value`.
 - **Adjacent days** are the nearest workdays before/after each holiday row;
   feature names are `prefix + original_holiday_name`.
 
@@ -120,6 +124,9 @@ Constructor arguments on `WorkDaysFeatures`:
 | `extend_holidays` | `None` | Extra rows (`date`, `name`); see [Custom holidays](#custom-and-filtered-holidays). |
 | `holiday_value` | `1.0` | `value` for holiday rows in `get_features`. |
 | `non_workday_holidays_keep` | `None` | Keep these names even when the date is on a weekend. |
+| `business_days` | `None` | Month workday ordinals (for example `[1, -1]`); `None` skips. |
+| `business_days_prefix` | `"business_day__"` | Prefix for month workday feature names. |
+| `business_days_value` | `1.0` | `value` for month workday rows. |
 | `bridge_name` | `"non_workday_bridge"` | Bridge feature name; `None` disables bridges. |
 | `bridge_value` | `1.0` | `value` for bridge rows. |
 | `adjacent_days_prefix_before` | `"day_before__"` | Prefix for day-before features; `None` skips. |
@@ -302,6 +309,7 @@ You can also call the phases directly:
 | Symbol | Module | Purpose |
 |--------|--------|---------|
 | `BuildWorkdayBridges` | `calendar_features.work_days.bridges` | Bridge detection on a holiday table. |
+| `MonthBusinessDay` | `calendar_features.work_days.month_business_day` | Nth workday of month (from start or end). |
 | `BuildAdjacentDays` | `calendar_features.work_days.adjacent_days` | Before/after workday features. |
 | `CalendarDayGrid` | `calendar_features.aux.calendar_grid` | Daily grid and `is_workday` flags. |
 | `OTHER_HOLIDAY_MAP` | `calendar_features.work_days.sentinels` | Sentinel for unmapped `calendar_map` keys. |
@@ -387,6 +395,7 @@ calendar-features/
             ├── __init__.py          # exports WorkDaysFeatures
             ├── work_days.py         # WorkDaysFeatures
             ├── bridges.py
+            ├── month_business_day.py
             ├── adjacent_days.py
             ├── sentinels.py
             └── tests/

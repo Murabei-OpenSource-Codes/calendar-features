@@ -9,6 +9,12 @@ Earlier entries described another package and were removed.
 
 ## [Unreleased]
 
+### Added
+
+- `MonthBusinessDay` and `WorkDaysFeatures` options `business_days`,
+  `business_days_prefix`, and `business_days_value` (month workday ordinals
+  from start or last workday of month)
+
 ## [0.0.3] - 2026-12-09
 
 ### Added

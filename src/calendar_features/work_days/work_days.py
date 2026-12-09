@@ -10,10 +10,11 @@ from calendar_features.aux.calendar_grid import CalendarDayGrid
 from calendar_features.work_days.sentinels import OTHER_HOLIDAY_MAP
 from calendar_features.work_days.bridges import BuildWorkdayBridges
 from calendar_features.work_days.adjacent_days import BuildAdjacentDays
+from calendar_features.work_days.month_business_day import MonthBusinessDay
 
 
 class WorkDaysFeatures:
-    """Compose holiday, bridge, and adjacent-day feature tables.
+    """Compose holiday, bridge, month workday, and adjacent-day features.
 
     Uses the ``holidays`` package for national calendars. ``get_features``
     returns long-format rows with ``date``, ``name``, and ``value`` (see
@@ -36,6 +37,9 @@ class WorkDaysFeatures:
                  extend_holidays: list[dict[str, str]] | pd.DataFrame | None = None, # NOQA
                  holiday_value: float = 1.0,
                  non_workday_holidays_keep: list[str] | None = None,
+                 business_days: list[int] | None = None,
+                 business_days_prefix: str | None = "business_day__",
+                 business_days_value: float = 1.0,
                  bridge_value: float = 1.0,
                  bridge_name: str | None = "non_workday_bridge",
                  adjacent_value: float = 1.0,
@@ -76,6 +80,14 @@ class WorkDaysFeatures:
             non_workday_holidays_keep (list[str] | None):
                 Holiday names kept in ``weekday_holidays`` when they fall
                 on a weekend (non-workday).
+            business_days (list[int] | None):
+                Month workday ordinals to emit (for example ``[1, -1]``);
+                ``None`` skips this phase.
+            business_days_prefix (str | None):
+                Prefix for month workday feature ``name`` values.
+            business_days_value (float):
+                ``value`` written for month workday rows in
+                ``get_features``.
             bridge_name (str | None):
                 ``name`` label for bridge workdays; ``None`` skips
                 bridges in ``get_features``.
@@ -119,11 +131,17 @@ class WorkDaysFeatures:
         self.exclude_holidays = exclude_holidays
         self.non_workday_holidays_keep = non_workday_holidays_keep
 
+        # Normalize extend holidays and get the holiday names
         self.extend_holidays, self.extend_holiday_names = (
             self.normalize_extend_holidays(
                 extend_holidays=extend_holidays,
                 start_year=start_year,
                 end_year=end_year))
+
+        # Business days args
+        self.business_days = business_days
+        self.business_days_prefix = business_days_prefix
+        self.business_days_value = business_days_value
 
         # Bridges args
         self.bridge_value = bridge_value
@@ -463,10 +481,12 @@ class WorkDaysFeatures:
         return extra, extra_holiday_names
 
     def get_features(self) -> pd.DataFrame:
-        """Build weekday holidays, bridges, and adjacent-day rows.
+        """Build weekday holidays, bridges, month workdays, adjacent rows.
 
-        Raises if the composed table contains duplicate ``(date, name)``
-        keys (see ``validate_features_output``).
+        Optional phases are controlled by constructor flags (for example
+        ``bridge_name``, ``business_days``, adjacent prefixes). Raises if
+        the composed table contains duplicate ``(date, name)`` keys (see
+        ``validate_features_output``).
 
         Returns:
             pd.DataFrame:
@@ -476,7 +496,8 @@ class WorkDaysFeatures:
             CalendarFeaturesValidationError:
                 If a sub-phase or output validation fails.
         """
-        all_holidays = self.weekday_holidays()
+        weekday_holidays = self.weekday_holidays()
+        all_holidays = weekday_holidays.copy()
         all_holidays['value'] = self.holiday_value
 
         # Workdays between non-workdays ("bridges"); often modeled
@@ -484,10 +505,21 @@ class WorkDaysFeatures:
         if self.bridge_name is not None:
             bridges_dates = BuildWorkdayBridges.run(
                 start_year=self.start_year, end_year=self.end_year,
-                holiday_dates=all_holidays, bridge_name=self.bridge_name)
+                holiday_dates=weekday_holidays, bridge_name=self.bridge_name)
             bridges_dates['value'] = self.bridge_value
             all_holidays = pd.concat([
                 all_holidays, bridges_dates], ignore_index=True)
+
+        if self.business_days is not None:
+            month_business_rows = MonthBusinessDay.run(
+                start_year=self.start_year,
+                end_year=self.end_year,
+                holiday_dates=weekday_holidays,
+                business_days=self.business_days,
+                prefix=self.business_days_prefix)
+            month_business_rows['value'] = self.business_days_value
+            all_holidays = pd.concat([
+                all_holidays, month_business_rows], ignore_index=True)
 
         add_adjacent_days = (
             self.adjacent_days_prefix_before is not None or

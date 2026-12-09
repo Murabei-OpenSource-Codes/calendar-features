@@ -2,6 +2,7 @@
 import unittest
 import pandas as pd
 
+
 # Local imports
 from calendar_features.exceptions import CalendarFeaturesValidationError
 from calendar_features.work_days.adjacent_days import BuildAdjacentDays
@@ -32,6 +33,26 @@ class TestWorkDaysFeatures(unittest.TestCase):
             start_year=2024, end_year=2026, country="BR",
             language="pt_BR")
         features.raw_holidays()
+
+    def test_get_features_month_business_days(self):
+        """business_days adds month workday ordinals to get_features."""
+        features = WorkDaysFeatures(
+            start_year=2024, end_year=2024, country="BR",
+            language="pt_BR",
+            business_days=[1, -1],
+            business_days_prefix="bd__",
+            business_days_value=2.0,
+            bridge_name=None,
+            adjacent_days_prefix_before=None,
+            adjacent_days_prefix_after=None,
+        )
+        rows = features.get_features()
+        bd = rows[rows["name"].str.startswith("bd__")]
+        self.assertFalse(bd.empty)
+        self.assertTrue((bd["value"] == 2.0).all())
+        names = set(bd["name"])
+        self.assertIn("bd__01", names)
+        self.assertIn("bd__m01", names)
 
     def test_raw_holidays_with_filter(self):
         """Test raw_holidays with filter."""

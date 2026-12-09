@@ -1,4 +1,4 @@
-"""Work-day calendar features (holidays, bridges, adjacent days).
+"""Work-day calendar features (holidays, bridges, month ordinals, adjacent days).
 
 Example:
     ::
@@ -9,6 +9,7 @@ Example:
             language="pt_BR").get_features()
 """
 
+from calendar_features.work_days.month_business_day import MonthBusinessDay
 from calendar_features.work_days.work_days import WorkDaysFeatures
 
-__all__ = ["WorkDaysFeatures"]
+__all__ = ["MonthBusinessDay", "WorkDaysFeatures"]

@@ -162,7 +162,7 @@ class SazonalityYearlyFourrierFeatures:
         """
         all_dates = CalendarDayGrid.create_all_dates(
             start_year=self.start_year, end_year=self.end_year)
-        time_index = all_dates["date"].dt.dayofyear\
+        time_index = all_dates["date"].dt.day_of_year\
             .clip(upper=self.CYCLE_LENGTH)
         dates = all_dates["date"]
 
