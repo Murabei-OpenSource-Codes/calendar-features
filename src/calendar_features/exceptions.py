@@ -28,7 +28,8 @@ class CalendarFeaturesError(Exception):
             str:
                 Message and serialized payload.
         """
-        return self.message.format(**self.payload)
+        template = "{message}\nerror_payload={payload}"
+        return template.format(message=self.message, payload=self.payload)
 
     def __repr__(self) -> str:
         """Return a debug representation.
@@ -37,7 +38,12 @@ class CalendarFeaturesError(Exception):
             str:
                 Class name, message, and payload.
         """
-        return self.message.format(**self.payload)
+        template = (
+            "{cls}(message={message!r}, payload={payload!r})")
+        return template.format(
+            cls=self.__class__.__name__,
+            message=self.message,
+            payload=self.payload)
 
     def to_dict(self) -> dict:
         """Serialize the exception for logs or APIs.

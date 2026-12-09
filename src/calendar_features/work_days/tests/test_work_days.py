@@ -76,14 +76,28 @@ class TestWorkDaysFeatures(unittest.TestCase):
         self.assertEqual(
             custom.iloc[0]["date"], pd.Timestamp("2024-06-10"))
 
-    def test_extend_holidays_validated_at_init(self):
-        """Bad extend_holidays fails at construction."""
-        with self.assertRaises(CalendarFeaturesValidationError):
-            WorkDaysFeatures(
-                start_year=2024, end_year=2024, country="BR",
-                extend_holidays=[
-                    {"date": "2023-01-01", "name": "Out of range"},
-                ])
+    def test_extend_holidays_drops_out_of_range_at_init(self):
+        """extend_holidays outside the year range are dropped."""
+        features = WorkDaysFeatures(
+            start_year=2024, end_year=2024, country="BR",
+            extend_holidays=[
+                {"date": "2023-01-01", "name": "Out of range"},
+                {"date": "2024-06-10", "name": "In range"},
+            ])
+        self.assertEqual(len(features.extend_holidays), 1)
+        self.assertEqual(
+            features.extend_holidays.iloc[0]["name"], "In range")
+
+    def test_list_holiday_names_includes_library_and_extend(self):
+        """Catalog names ignore feature year window; extend names kept."""
+        features = WorkDaysFeatures(
+            start_year=2024, end_year=2024,
+            country="BR", language="pt_BR",
+            extend_holidays=[
+                {"date": "2023-01-01", "name": "Custom catalog only"}])
+        names = features.list_holiday_names()
+        self.assertIn("Natal", names)
+        self.assertIn("Custom catalog only", names)
 
     def test_extend_holidays_rejects_duplicate_keys_at_init(self):
         """Duplicate custom (date, name) fails at construction."""
@@ -175,7 +189,7 @@ class TestWorkDaysFeatures(unittest.TestCase):
         features = WorkDaysFeatures(
             start_year=2022, end_year=2026,
             country="BR", language="pt_BR",
-            weekday_holidays_keep_list=keep_list)
+            non_workday_holidays_keep=keep_list)
         weekday_holidays = features.weekday_holidays()
         day_of_week = weekday_holidays['date'].dt.day_of_week
         is_weekend = day_of_week.isin([5, 6])
@@ -183,6 +197,48 @@ class TestWorkDaysFeatures(unittest.TestCase):
             weekend_names = set(
                 weekday_holidays.loc[is_weekend, 'name'])
             self.assertTrue(weekend_names.issubset(set(keep_list)))
+
+    def test_non_workday_holidays_keep_named_weekend_holidays(self):
+        """Listed names stay in weekday_holidays when they fall on a weekend."""
+        keep_list = [
+            'Natal',
+            'Véspera de Ano-Novo',
+            'Véspera de Natal',
+            'Confraternização Universal',
+        ]
+        kwargs = dict(
+            start_year=1990, end_year=2030,
+            country="BR", language="pt_BR")
+        with_keep = WorkDaysFeatures(
+            **kwargs, non_workday_holidays_keep=keep_list)
+        without_keep = WorkDaysFeatures(**kwargs)
+
+        raw = with_keep.raw_holidays()
+        is_weekend = raw['date'].dt.day_of_week.isin([5, 6])
+        weekend_keep = raw.loc[
+            is_weekend & raw['name'].isin(keep_list),
+            ['date', 'name']]
+        self.assertGreater(
+            len(weekend_keep), 0,
+            "fixture must include weekend rows for keep_list names")
+
+        weekday_with = with_keep.weekday_holidays()
+        weekday_without = without_keep.weekday_holidays()
+        for _, row in weekend_keep.iterrows():
+            key = (row['date'], row['name'])
+            kept = weekday_with.loc[
+                (weekday_with['date'] == key[0]) &
+                (weekday_with['name'] == key[1])]
+            self.assertEqual(
+                len(kept), 1,
+                msg="Expected weekend row {0!r} on {1}".format(
+                    key[1], key[0]))
+            dropped = weekday_without.loc[
+                (weekday_without['date'] == key[0]) &
+                (weekday_without['name'] == key[1])]
+            self.assertEqual(
+                len(dropped), 0,
+                msg="Without keep, weekend row should be removed")
 
     def test_get_features(self):
         """Smoke test for composed feature table."""

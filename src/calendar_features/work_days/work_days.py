@@ -6,6 +6,7 @@ from holidays.constants import OPTIONAL, PUBLIC
 
 # Local imports
 from calendar_features.exceptions import CalendarFeaturesValidationError
+from calendar_features.work_days.aux.calendar_grid import CalendarDayGrid
 from calendar_features.work_days.sentinels import OTHER_HOLIDAY_MAP
 from calendar_features.work_days.bridges import BuildWorkdayBridges
 from calendar_features.work_days.adjacent_days import BuildAdjacentDays
@@ -29,13 +30,12 @@ class WorkDaysFeatures:
                  subdiv: str | None = None,
                  non_working_categories: list | None = None,
                  language: str | None = None,
-                 filter_holidays: list[str] | None = None,
                  calendar_map: dict[str, str] | None = None,
+                 filter_holidays: list[str] | None = None,
                  exclude_holidays: list[str] | None = None,
-                 extend_holidays: list[dict[str, str]] | pd.DataFrame
-                 | None = None,
+                 extend_holidays: list[dict[str, str]] | pd.DataFrame | None = None, # NOQA
                  holiday_value: float = 1.0,
-                 weekday_holidays_keep_list: list[str] | None = None,
+                 non_workday_holidays_keep: list[str] | None = None,
                  bridge_value: float = 1.0,
                  bridge_name: str | None = "non_workday_bridge",
                  adjacent_value: float = 1.0,
@@ -68,18 +68,28 @@ class WorkDaysFeatures:
             extend_holidays (list[dict[str, str]] | pd.DataFrame | None):
                 Extra non-working days appended after library
                 filter/exclude. Each row needs ``date`` and ``name`` (same
-                as ``WEEKDAY_HOLIDAYS_COLUMNS``).
-            weekday_holidays_keep_list (list[str] | None):
-                Weekend holiday names kept in ``weekday_holidays``.
+                as ``WEEKDAY_HOLIDAYS_COLUMNS``). Rows outside
+                ``[start_year, end_year]`` are dropped at init.
+            holiday_value (float):
+                ``value`` written for weekday holiday rows in
+                ``get_features``.
+            non_workday_holidays_keep (list[str] | None):
+                Holiday names kept in ``weekday_holidays`` when they fall
+                on a weekend (non-workday).
             bridge_name (str | None):
                 ``name`` label for bridge workdays; ``None`` skips
                 bridges in ``get_features``.
+            bridge_value (float):
+                ``value`` written for bridge rows in ``get_features``.
             adjacent_days_prefix_before (str | None):
                 Prefix for the day-before feature ``name``; ``None``
                 skips before rows in ``get_features``.
             adjacent_days_prefix_after (str | None):
                 Prefix for the day-after feature ``name``; ``None``
                 skips after rows in ``get_features``.
+            adjacent_value (float):
+                ``value`` written for adjacent-day rows in
+                ``get_features``.
             adjacent_skip_before (list[str] | None):
                 Holiday names excluded when building before-adjacent
                 rows; defaults to ``[bridge_name]``.
@@ -107,12 +117,13 @@ class WorkDaysFeatures:
         self.calendar_map = calendar_map
         self.filter_holidays = filter_holidays
         self.exclude_holidays = exclude_holidays
-        self.weekday_holidays_keep_list = weekday_holidays_keep_list
+        self.non_workday_holidays_keep = non_workday_holidays_keep
 
-        self.extend_holidays = self.normalize_extend_holidays(
-            extend_holidays=extend_holidays,
-            start_year=start_year,
-            end_year=end_year)
+        self.extend_holidays, self.extend_holiday_names = (
+            self.normalize_extend_holidays(
+                extend_holidays=extend_holidays,
+                start_year=start_year,
+                end_year=end_year))
 
         # Bridges args
         self.bridge_value = bridge_value
@@ -339,7 +350,7 @@ class WorkDaysFeatures:
     def normalize_extend_holidays(cls,
                                   extend_holidays: list[dict[str, str]] | pd.DataFrame | None,  # NOQA
                                   start_year: int, end_year: int
-                                  ) -> pd.DataFrame:
+                                  ) -> tuple[pd.DataFrame, list[str]]:
         """Build a holiday DataFrame from user-supplied extra rows.
 
         Args:
@@ -352,23 +363,25 @@ class WorkDaysFeatures:
                 Last allowed calendar year (inclusive).
 
         Returns:
-            pd.DataFrame:
-                Columns ``date`` (datetime) and ``name``.
+            tuple[pd.DataFrame, list[str]]:
+                Holiday rows (columns ``date``, ``name``) with out-of-
+                range years dropped, and sorted unique ``name`` values
+                from all validated input rows (including dropped years).
 
         Raises:
             CalendarFeaturesValidationError:
                 If type, columns, dates, names, or duplicate keys are
-                invalid.
+                invalid among remaining rows.
         """
         phase = "WorkDaysFeatures.normalize_extend_holidays"
         empty = pd.DataFrame(columns=cls.WEEKDAY_HOLIDAYS_COLUMNS)
         if extend_holidays is None:
-            return empty
+            return empty, []
         if isinstance(extend_holidays, pd.DataFrame):
             extra = extend_holidays.copy()
         elif isinstance(extend_holidays, list):
             if len(extend_holidays) == 0:
-                return empty
+                return empty, []
             if not all(isinstance(row, dict) for row in extend_holidays):
                 msg = (
                     "{phase} failed. extend_holidays list must contain "
@@ -389,7 +402,7 @@ class WorkDaysFeatures:
                 })
 
         if len(extra) == 0:
-            return empty
+            return empty, []
 
         missing = set(cls.WEEKDAY_HOLIDAYS_COLUMNS) - set(extra.columns)
         if missing:
@@ -437,30 +450,17 @@ class WorkDaysFeatures:
                 message=msg,
                 payload={"phase": phase, "column": "name"})
 
+        extra_holiday_names = sorted(extra["name"].astype(str).unique())
+
         years = extra["date"].dt.year
-        out_of_range = (years < start_year) | (years > end_year)
-        if out_of_range.any():
-            bad_dates = extra.loc[out_of_range, "date"].dt.strftime(
-                "%Y-%m-%d").tolist()
-            msg = (
-                "{phase} failed. Dates outside "
-                "[{start_year}, {end_year}]: {dates}").format(
-                phase=phase,
-                start_year=start_year,
-                end_year=end_year,
-                dates=bad_dates[:10])
-            raise CalendarFeaturesValidationError(
-                message=msg,
-                payload={
-                    "phase": phase,
-                    "start_year": start_year,
-                    "end_year": end_year,
-                    "invalid_dates": bad_dates,
-                })
+        in_range = (years >= start_year) & (years <= end_year)
+        extra = extra.loc[in_range].reset_index(drop=True)
+        if len(extra) == 0:
+            return empty, extra_holiday_names
 
         cls.assert_unique_date_name(
             extra, phase=phase, boundary="input")
-        return extra
+        return extra, extra_holiday_names
 
     def get_features(self) -> pd.DataFrame:
         """Build weekday holidays, bridges, and adjacent-day rows.
@@ -508,6 +508,63 @@ class WorkDaysFeatures:
         features = all_holidays.reset_index(drop=True)
         return self.validate_features_output(features)
 
+    def get_matrix(self) -> pd.DataFrame:
+        """Build a wide daily matrix from ``get_features``.
+
+        Pivots long features to one column per ``name``, merges every
+        calendar day in the configured year range, and fills missing
+        cells with ``0``.
+
+        Returns:
+            pd.DataFrame:
+                Column ``date`` plus one numeric column per feature
+                ``name``.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If ``get_features`` or its validation steps fail.
+        """
+        features = self.get_features()
+        matrix = pd.pivot_table(
+            features, index='date', columns='name', values='value',
+            aggfunc='sum')\
+            .reset_index()
+
+        # Fill all dates
+        all_dates = CalendarDayGrid.create_all_dates(
+            start_year=self.start_year, end_year=self.end_year)
+        return all_dates\
+            .loc[:, ['date']]\
+            .merge(matrix, on='date', how='left')\
+            .fillna(0)
+
+    def list_holiday_names(self) -> list[str]:
+        """List holiday labels from the library and ``extend_holidays``.
+
+        Uses the entity's supported year span from ``holidays`` (not
+        ``start_year`` / ``end_year``). Does not apply
+        ``filter_holidays``, ``exclude_holidays``, or ``calendar_map``.
+
+        Returns:
+            list[str]:
+                Sorted unique holiday names.
+        """
+        probe = holidays.country_holidays(
+            country=self.country,
+            subdiv=self.subdiv,
+            categories=self.non_working_categories,
+            language=self.language)
+        probe_years = range(probe.start_year, probe.end_year + 1)
+        cal = holidays.country_holidays(
+            country=self.country,
+            subdiv=self.subdiv,
+            years=probe_years,
+            categories=self.non_working_categories,
+            language=self.language)
+        library_names = set(cal.values())
+        all_names = library_names | set(self.extend_holiday_names)
+        return sorted(all_names)
+
     def raw_holidays(self) -> pd.DataFrame:
         """Load holidays for the configured years and filters.
 
@@ -518,7 +575,8 @@ class WorkDaysFeatures:
 
         Raises:
             CalendarFeaturesValidationError:
-                If output validation fails.
+                If duplicate ``(date, name)`` rows exist or output
+                validation fails.
         """
         range_years = list(range(self.start_year, self.end_year + 1))
 
@@ -565,19 +623,23 @@ class WorkDaysFeatures:
         """Return holidays that fall on a weekday (Mon–Fri).
 
         Rows on a weekend are dropped unless the holiday name is in
-        ``weekday_holidays_keep_list``.
+        ``non_workday_holidays_keep``.
 
         Returns:
             pd.DataFrame:
                 Columns ``date`` and ``name``; weekend rows only if
-                kept via ``weekday_holidays_keep_list``.
+                kept via ``non_workday_holidays_keep``.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If ``raw_holidays`` validation fails.
         """
         raw_holidays = self.raw_holidays().copy()
 
         day_of_week = raw_holidays['date'].dt.day_of_week
         is_on_weekend = day_of_week.isin([5, 6])
 
-        keep_names = self.weekday_holidays_keep_list or []
+        keep_names = self.non_workday_holidays_keep or []
         is_keep_on_weekend = raw_holidays['name'].isin(keep_names)
         return raw_holidays\
             .loc[~is_on_weekend | is_keep_on_weekend,
