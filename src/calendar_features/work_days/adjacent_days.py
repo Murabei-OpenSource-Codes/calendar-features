@@ -2,12 +2,110 @@
 import pandas as pd
 from typing import Literal
 
+# Local imports
+from calendar_features.exceptions import CalendarFeaturesValidationError
+from calendar_features.work_days.aux.calendar_grid import CalendarDayGrid
+
 
 class BuildAdjacentDays:
     """Find the nearest workday before or after each holiday row."""
 
-    RETURN_COLUMNS = ["date", "name"]
-    """Columns to return."""
+    INPUT_COLUMNS = ["date", "name"]
+    """Required columns on ``holiday_dates`` at phase entry."""
+
+    OUTPUT_COLUMNS = ["date", "name"]
+    """Guaranteed columns at phase exit."""
+
+    _PHASE = "BuildAdjacentDays"
+
+    @classmethod
+    def validate_input(cls, data: pd.DataFrame) -> pd.DataFrame:
+        """Validate ``holiday_dates`` before adjacency build.
+
+        Args:
+            data (pd.DataFrame):
+                Holiday and bridge rows; extra columns are allowed.
+
+        Returns:
+            pd.DataFrame:
+                The same frame when validation passes.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If required columns or ``date`` dtype are invalid.
+        """
+        missing = set(cls.INPUT_COLUMNS) - set(data.columns)
+        if missing:
+            msg = (
+                "{phase} input validation failed. Missing columns: "
+                "{missing}").format(
+                phase=cls._PHASE, missing=sorted(missing))
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": cls._PHASE,
+                    "boundary": "input",
+                    "missing_columns": sorted(missing),
+                })
+        if len(data) != 0:
+            date_series = data["date"]
+            if not pd.api.types.is_datetime64_any_dtype(date_series):
+                msg = (
+                    "{phase} input validation failed. Column date must "
+                    "be datetime64.").format(phase=cls._PHASE)
+                raise CalendarFeaturesValidationError(
+                    message=msg,
+                    payload={
+                        "phase": cls._PHASE,
+                        "boundary": "input",
+                        "column": "date",
+                    })
+        return data
+
+    @classmethod
+    def validate_output(cls, data: pd.DataFrame) -> pd.DataFrame:
+        """Validate adjacent-day rows before return.
+
+        Args:
+            data (pd.DataFrame):
+                Adjacent workday rows.
+
+        Returns:
+            pd.DataFrame:
+                ``data`` with columns ``OUTPUT_COLUMNS``.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If output schema is invalid.
+        """
+        missing = set(cls.OUTPUT_COLUMNS) - set(data.columns)
+        if missing:
+            msg = (
+                "{phase} output validation failed. Missing columns: "
+                "{missing}").format(
+                phase=cls._PHASE, missing=sorted(missing))
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": cls._PHASE,
+                    "boundary": "output",
+                    "missing_columns": sorted(missing),
+                })
+        result = data.loc[:, cls.OUTPUT_COLUMNS]
+        if len(result) != 0:
+            date_series = result["date"]
+            if not pd.api.types.is_datetime64_any_dtype(date_series):
+                msg = (
+                    "{phase} output validation failed. Column date must "
+                    "be datetime64.").format(phase=cls._PHASE)
+                raise CalendarFeaturesValidationError(
+                    message=msg,
+                    payload={
+                        "phase": cls._PHASE,
+                        "boundary": "output",
+                        "column": "date",
+                    })
+        return result
 
     @classmethod
     def run(cls, start_year: int, end_year: int, holiday_dates: pd.DataFrame,
@@ -38,18 +136,25 @@ class BuildAdjacentDays:
         Returns:
             pd.DataFrame:
                 Columns ``date`` and ``name``, or empty with
-                ``RETURN_COLUMNS`` when nothing is produced.
+                ``OUTPUT_COLUMNS`` when nothing is produced.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If input or output validation fails.
         """
+        holiday_dates = cls.validate_input(holiday_dates)
+        temp_holiday_dates = holiday_dates.loc[:, cls.INPUT_COLUMNS].copy()
+
         all_new_dates = []
-        date_df = cls.create_all_dates(
+        date_df = CalendarDayGrid.create_all_dates(
             start_year=start_year, end_year=end_year)
-        date_df = cls.set_is_workday(
-            date_df=date_df, holiday_dates=holiday_dates)
+        date_df = CalendarDayGrid.set_is_workday(
+            date_df=date_df, holiday_dates=temp_holiday_dates)
 
         # Create the workday dates before the holidays
         if prefix_before is not None:
             adjacent_dates = cls.add_adjacent_days(
-                date_df=date_df, holiday_dates=holiday_dates,
+                date_df=date_df, holiday_dates=temp_holiday_dates,
                 prefix=prefix_before, date_type="before",
                 skip_holidays=skip_before)
             all_new_dates.append(adjacent_dates)
@@ -57,60 +162,17 @@ class BuildAdjacentDays:
         # Create the workday dates after the holidays
         if prefix_after is not None:
             adjacent_dates = cls.add_adjacent_days(
-                date_df=date_df, holiday_dates=holiday_dates,
+                date_df=date_df, holiday_dates=temp_holiday_dates,
                 prefix=prefix_after, date_type="after",
                 skip_holidays=skip_after)
             all_new_dates.append(adjacent_dates)
 
-        # Fall back to an empty dataframe if no new dates were created.
+        # Fallback to an empty DataFrame if no new dates were created.
         if len(all_new_dates) != 0:
-            return pd.concat(all_new_dates, ignore_index=True)
-        else:
-            return pd.DataFrame(columns=cls.RETURN_COLUMNS)
-
-    @classmethod
-    def create_all_dates(cls, start_year: int, end_year: int) -> pd.DataFrame:
-        """Create one calendar row per day in the year range.
-
-        Args:
-            start_year (int):
-                First year (inclusive).
-            end_year (int):
-                Last year (inclusive).
-
-        Returns:
-            pd.DataFrame:
-                Columns ``date``, ``day_of_week``, and ``is_weekend``.
-        """
-        start_date = pd.Timestamp(year=start_year, month=1, day=1)
-        end_date = pd.Timestamp(year=end_year, month=12, day=31)
-        date_df = pd.DataFrame({
-            'date': pd.date_range(start=start_date, end=end_date, freq='D')})
-        date_df['day_of_week'] = date_df['date'].dt.day_of_week
-        date_df['is_weekend'] = date_df['day_of_week'].isin([5, 6])
-        return date_df
-
-    @classmethod
-    def set_is_workday(cls, date_df: pd.DataFrame,
-                       holiday_dates: pd.DataFrame) -> pd.DataFrame:
-        """Add ``is_holyday`` and ``is_workday`` to a daily grid.
-
-        Args:
-            date_df (pd.DataFrame):
-                Daily grid with ``date`` and ``is_weekend``.
-            holiday_dates (pd.DataFrame):
-                Non-working days with a ``date`` column.
-
-        Returns:
-            pd.DataFrame:
-                Copy of ``date_df`` with ``is_holyday`` and
-                ``is_workday`` columns.
-        """
-        temp_df = date_df.copy()
-        is_holyday = temp_df['date'].isin(holiday_dates['date'])
-        temp_df['is_holyday'] = is_holyday
-        temp_df['is_workday'] = ~(temp_df['is_weekend'] | is_holyday)
-        return temp_df
+            combined = pd.concat(all_new_dates, ignore_index=True)
+            return cls.validate_output(combined)
+        empty = pd.DataFrame(columns=cls.OUTPUT_COLUMNS)
+        return cls.validate_output(empty)
 
     @classmethod
     def add_adjacent_days(cls, date_df: pd.DataFrame,
@@ -122,7 +184,7 @@ class BuildAdjacentDays:
 
         Args:
             date_df (pd.DataFrame):
-                Daily grid with ``is_workday`` from ``set_is_workday``.
+                Daily grid with ``is_workday`` from ``CalendarDayGrid``.
             holiday_dates (pd.DataFrame):
                 Rows with ``date`` and ``name`` to anchor adjacency.
             prefix (str):
@@ -138,7 +200,7 @@ class BuildAdjacentDays:
                 Columns ``date`` (adjacent workday) and ``name``.
 
         Raises:
-            ValueError:
+            CalendarFeaturesValidationError:
                 If ``date_type`` is not ``"before"`` or ``"after"``.
         """
         shift_days = None
@@ -147,9 +209,15 @@ class BuildAdjacentDays:
         elif date_type == "after":
             shift_days = -1
         else:
-            msg = "Invalid date_type: {date_type}"\
-                .format(date_type=date_type)
-            raise ValueError(msg)
+            msg = (
+                "{phase} invalid date_type: {date_type}.").format(
+                phase=cls._PHASE, date_type=date_type)
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": cls._PHASE,
+                    "date_type": date_type,
+                })
 
         temp_holiday_dates = holiday_dates.copy()
         if skip_holidays is not None:
@@ -177,13 +245,11 @@ class BuildAdjacentDays:
             .add_prefix("shifted_")
         df_with_shifted_data = pd.concat([
             holiday_working_day, shifted_data], axis=1)
-        df_with_shifted_data["shifted_is_workday"] = \
-            df_with_shifted_data["shifted_is_workday"]\
-            .fillna(False)\
-            .astype(bool)
+        shifted_is_workday = df_with_shifted_data["shifted_is_workday"]
+        df_with_shifted_data["shifted_is_workday"] = shifted_is_workday\
+            .where(shifted_is_workday.notna(), False).astype(bool)
 
-        # Filter the adjacent day that is a work day (it will elimite the
-        # holidays).
+        # Keep rows where the shifted neighbor is a workday (not a holiday).
         is_to_filter = (
             df_with_shifted_data["shifted_is_workday"] &
             df_with_shifted_data["is_holiday"])

@@ -1,25 +1,62 @@
 # calendar-features
 
-A `scikit-learn`-compatible feature engineering library for time-series modeling, starting with Brazilian calendar mechanics, business/non-working day calculations, and cyclic/Fourier seasonality encoding.
+Calendar feature tables for time-series modeling: national holidays,
+bridge workdays, and adjacent workdays around non-working days.
 
-## Purpose & Design Philosophy
+## Objective and motivation
 
-Time-series models (forecasting, demand planning, energy consumption, financial series) require deterministic calendar features that are leak-free and easy to compose inside `scikit-learn` pipelines.
+Build deterministic, long-format calendar features from the `holidays`
+package for downstream joins in forecasting and planning pipelines.
 
-* **API Standard:** All feature generators must inherit from `sklearn.base.BaseEstimator` and `sklearn.base.TransformerMixin`, accepting a `pd.DatetimeIndex` (or array-like convertible to `DatetimeIndex`) in `transform(X)` and returning a `pd.DataFrame` indexed by those dates.
-* **Holiday Engine:** Built on top of the `holidays` library (`country_holidays("BR")`) rather than unmaintained calendar packages, supporting state subdivisions (`subdiv`), optional holidays (`OPTIONAL`), and custom date overrides (`feriados_customizados`).
-* **Language Convention:** Package and repository metadata are in English (`calendar-features` / `calendar_features`); Brazilian-specific classes and output column names use clear, consistent domain naming (currently in Portuguese, e.g., `CalendarioBrasilTransformer`, `eh_dia_util`).
+### How it is used
+
+Import `WorkDaysFeatures`, configure country and year range, then call
+`get_features()` for a `pandas` DataFrame with `date`, `name`, and
+`value` columns.
+
+### Scope
+
+This package currently ships the `work_days` submodule only. Holiday
+loading, bridges, and adjacent-day helpers live under
+`calendar_features.work_days`.
 
 ---
 
-## Project Structure
+## Quick start
+
+```python
+from calendar_features.work_days import WorkDaysFeatures
+
+features = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR")
+table = features.get_features()
+```
+
+## Design notes
+
+* **Holiday engine:** `holidays.country_holidays` with optional
+  `subdiv`, category filters (`PUBLIC`, `OPTIONAL`), and localized
+  labels (`language`).
+* **Language:** Python symbols and docs are English; holiday names
+  follow the calendar locale (for example `pt_BR` for Brazil).
+
+---
+
+## Project structure
 
 ```text
 calendar-features/
 ├── pyproject.toml
 ├── README.md
-├── calendar_features/
-│   ├── __init__.py
-│   └── calendar.py
+├── src/
+│   └── calendar_features/
+│       ├── __init__.py
+│       └── work_days/
+│           ├── work_days.py
+│           ├── bridges.py
+│           ├── adjacent_days.py
+│           ├── aux/
+│           │   └── calendar_grid.py
+│           └── tests/
 └── tests/
-    └── test_calendar.py
+```

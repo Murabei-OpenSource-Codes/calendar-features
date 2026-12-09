@@ -1,10 +1,111 @@
 """Detect bridge workdays between non-working days."""
-
 import pandas as pd
+
+# Local imports
+from calendar_features.exceptions import CalendarFeaturesValidationError
+from calendar_features.work_days.aux.calendar_grid import CalendarDayGrid
 
 
 class BuildWorkdayBridges:
     """Find workdays sandwiched between two non-workdays."""
+
+    INPUT_COLUMNS = ["date", "name"]
+    """Required columns on ``holiday_dates`` at phase entry."""
+
+    OUTPUT_COLUMNS = ["date", "name"]
+    """Guaranteed columns at phase exit."""
+
+    _PHASE = "BuildWorkdayBridges"
+
+    @classmethod
+    def validate_input(cls, data: pd.DataFrame) -> pd.DataFrame:
+        """Validate ``holiday_dates`` before bridge detection.
+
+        Args:
+            data (pd.DataFrame):
+                Holiday rows; extra columns (for example ``value``) are
+                allowed.
+
+        Returns:
+            pd.DataFrame:
+                The same frame when validation passes.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If required columns or ``date`` dtype are invalid.
+        """
+        missing = set(cls.INPUT_COLUMNS) - set(data.columns)
+        if missing:
+            msg = (
+                "{phase} input validation failed. Missing columns: "
+                "{missing}").format(
+                phase=cls._PHASE, missing=sorted(missing))
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": cls._PHASE,
+                    "boundary": "input",
+                    "missing_columns": sorted(missing),
+                })
+        if len(data) != 0:
+            date_series = data["date"]
+            if not pd.api.types.is_datetime64_any_dtype(date_series):
+                msg = (
+                    "{phase} input validation failed. Column date must "
+                    "be datetime64.").format(phase=cls._PHASE)
+                raise CalendarFeaturesValidationError(
+                    message=msg,
+                    payload={
+                        "phase": cls._PHASE,
+                        "boundary": "input",
+                        "column": "date",
+                    })
+        return data
+
+    @classmethod
+    def validate_output(cls, data: pd.DataFrame) -> pd.DataFrame:
+        """Validate bridge rows before return.
+
+        Args:
+            data (pd.DataFrame):
+                Bridge rows from ``create_workday_bridges``.
+
+        Returns:
+            pd.DataFrame:
+                ``data`` with columns ``OUTPUT_COLUMNS``.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If output schema is invalid.
+        """
+        missing = set(cls.OUTPUT_COLUMNS) - set(data.columns)
+        if missing:
+            msg = (
+                "{phase} output validation failed. Missing columns: "
+                "{missing}").format(
+                phase=cls._PHASE, missing=sorted(missing))
+            raise CalendarFeaturesValidationError(
+                message=msg,
+                payload={
+                    "phase": cls._PHASE,
+                    "boundary": "output",
+                    "missing_columns": sorted(missing),
+                })
+        result = data.loc[:, cls.OUTPUT_COLUMNS]
+        if len(result) != 0:
+            date_series = result["date"]
+            if not pd.api.types.is_datetime64_any_dtype(date_series):
+                msg = (
+                    "{phase} output validation failed. Column date must "
+                    "be datetime64.").format(phase=cls._PHASE)
+                raise CalendarFeaturesValidationError(
+                    message=msg,
+                    payload={
+                        "phase": cls._PHASE,
+                        "boundary": "output",
+                        "column": "date",
+                    })
+        return result
 
     @classmethod
     def run(cls, start_year: int, end_year: int,
@@ -25,59 +126,22 @@ class BuildWorkdayBridges:
         Returns:
             pd.DataFrame:
                 Columns ``date`` and ``name`` for each bridge workday.
+
+        Raises:
+            CalendarFeaturesValidationError:
+                If input or output validation fails.
         """
-        all_dates = cls.create_all_dates(
+        holiday_dates = cls.validate_input(holiday_dates)
+        temp_holiday_dates = holiday_dates.loc[:, cls.INPUT_COLUMNS].copy()
+
+        all_dates = CalendarDayGrid.create_all_dates(
             start_year=start_year, end_year=end_year)
-        date_with_workday = cls.set_is_workday(
-            date_df=all_dates, holiday_dates=holiday_dates)
+        date_with_workday = CalendarDayGrid.set_is_workday(
+            date_df=all_dates, holiday_dates=temp_holiday_dates)
         bridges_dates = cls.create_workday_bridges(
             date_with_workday=date_with_workday,
             bridge_name=bridge_name)
-        return bridges_dates
-
-    @classmethod
-    def create_all_dates(cls, start_year: int, end_year: int) -> pd.DataFrame:
-        """Create one calendar row per day in the year range.
-
-        Args:
-            start_year (int):
-                First year (inclusive).
-            end_year (int):
-                Last year (inclusive).
-
-        Returns:
-            pd.DataFrame:
-                Columns ``date``, ``day_of_week``, and ``is_weekend``.
-        """
-        start_date = pd.Timestamp(year=start_year, month=1, day=1)
-        end_date = pd.Timestamp(year=end_year, month=12, day=31)
-        date_df = pd.DataFrame({
-            'date': pd.date_range(start=start_date, end=end_date, freq='D')})
-        date_df['day_of_week'] = date_df['date'].dt.day_of_week
-        date_df['is_weekend'] = date_df['day_of_week'].isin([5, 6])
-        return date_df
-
-    @classmethod
-    def set_is_workday(cls, date_df: pd.DataFrame,
-                       holiday_dates: pd.DataFrame) -> pd.DataFrame:
-        """Add ``is_holyday`` and ``is_workday`` to a daily grid.
-
-        Args:
-            date_df (pd.DataFrame):
-                Daily grid with ``date`` and ``is_weekend``.
-            holiday_dates (pd.DataFrame):
-                Non-working days with a ``date`` column.
-
-        Returns:
-            pd.DataFrame:
-                Copy of ``date_df`` with ``is_holyday`` and
-                ``is_workday`` (weekday and not a listed holiday).
-        """
-        temp_df = date_df.copy()
-        is_holyday = temp_df['date'].isin(holiday_dates['date'])
-        temp_df['is_holyday'] = is_holyday
-        temp_df['is_workday'] = ~(temp_df['is_weekend'] | is_holyday)
-        return temp_df
+        return cls.validate_output(bridges_dates)
 
     @classmethod
     def create_workday_bridges(cls, date_with_workday: pd.DataFrame,
@@ -94,10 +158,13 @@ class BuildWorkdayBridges:
             pd.DataFrame:
                 Columns ``date`` and ``name`` for bridge workdays only.
         """
-        shifted_forward = date_with_workday['is_workday']\
-            .shift(1).fillna(True).astype(bool)
-        shifted_backward = date_with_workday['is_workday']\
-            .shift(-1).fillna(True).astype(bool)
+        is_workday = date_with_workday['is_workday']
+        shifted_forward = is_workday.shift(1)
+        shifted_forward = shifted_forward.where(
+            shifted_forward.notna(), True).astype(bool)
+        shifted_backward = is_workday.shift(-1)
+        shifted_backward = shifted_backward.where(
+            shifted_backward.notna(), True).astype(bool)
         date_with_workday['is_workday_forward'] = shifted_forward
         date_with_workday['is_workday_backward'] = shifted_backward
         is_bridge = (
