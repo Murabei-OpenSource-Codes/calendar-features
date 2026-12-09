@@ -16,6 +16,7 @@ logic.
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Usage examples](#usage-examples)
 - [How the pipeline works](#how-the-pipeline-works)
 - [Configuration reference](#configuration-reference)
 - [Discovering holiday names](#discovering-holiday-names)
@@ -69,6 +70,89 @@ absent):
 ```python
 wide_table = features.get_matrix()
 # columns: date, <feature_name_1>, <feature_name_2>, ...
+```
+
+---
+
+## Usage examples
+
+### Holidays, bridges, adjacent days, and month workdays
+
+```python
+from calendar_features.work_days import WorkDaysFeatures
+
+features = WorkDaysFeatures(
+    start_year=2024,
+    end_year=2024,
+    country="BR",
+    language="pt_BR",
+    business_days=[1, -1],           # 1st and last workday of month
+    business_days_prefix="bd__",
+    bridge_name="non_workday_bridge",
+    adjacent_days_prefix_before="day_before__",
+    adjacent_days_prefix_after="day_after__",
+)
+
+long_table = features.get_features()
+# e.g. name "bd__01", "bd__m01", holiday labels, bridge, day_before__*
+```
+
+### Join feature matrix to a daily sales series
+
+```python
+import pandas as pd
+
+sales = pd.read_csv("daily_sales.csv", parse_dates=["date"])
+# must have a datetime column "date"
+
+calendar_wide = features.get_matrix()
+model_df = sales.merge(calendar_wide, on="date", how="left").fillna(0)
+```
+
+### Month workdays only (`MonthBusinessDay`)
+
+```python
+from calendar_features.work_days import MonthBusinessDay, WorkDaysFeatures
+
+holidays = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR",
+).weekday_holidays()
+
+rows = MonthBusinessDay.run(
+    start_year=2024,
+    end_year=2024,
+    holiday_dates=holidays,
+    business_days=[1, 5, -5, -1],
+    prefix="business_day__",
+)
+# names: business_day__01, business_day__05, business_day__m05, business_day__m01
+```
+
+### End-to-end calendar + seasonality for modeling
+
+```python
+from calendar_features.transform import MergeData
+from calendar_features.work_days import WorkDaysFeatures
+from calendar_features.sazonality import (
+    SazonalityYearlyDummyFeatures,
+    SazonalityYearlyFourrierFeatures,
+)
+
+work = WorkDaysFeatures(
+    start_year=2024, end_year=2024, country="BR", language="pt_BR",
+    business_days=[1, -1],
+)
+saz_dummy = SazonalityYearlyDummyFeatures(
+    start_year=2024, end_year=2024, drop_value=1)
+saz_fourier = SazonalityYearlyFourrierFeatures(
+    start_year=2024, end_year=2024, n_harmonics=2)
+
+X_calendar = MergeData.merge_matrixes([
+    work.get_matrix(),
+    saz_dummy.get_matrix(),
+    saz_fourier.get_matrix(),
+])
+# one row per day, sorted by date; join X_calendar to your target on "date"
 ```
 
 ---
